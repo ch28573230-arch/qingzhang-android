@@ -10,7 +10,6 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.qingzhang.ledger.MainActivity
-import com.qingzhang.ledger.engine.ParsedTransaction
 import com.qingzhang.ledger.engine.SmartTransactionParser
 import com.qingzhang.ledger.model.AccountEntity
 import com.qingzhang.ledger.model.AppCatalog
@@ -29,6 +28,22 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+data class RawSignalEvent(
+    val id: String,
+    val time: String,
+    val source: String, // "通知" | "无障碍" | "短信"
+    val appLabel: String,
+    val preview: String,
+    val status: String // "已自动入账" | "已同步余额" | "已过滤/未匹配"
+)
+
+data class PendingBalanceSync(
+    val accountId: String,
+    val accountName: String,
+    val targetPackages: List<String>,
+    val expiresAtMs: Long
+)
+
 data class LedgerUiState(
     val accounts: List<AccountEntity> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
@@ -39,7 +54,9 @@ data class LedgerUiState(
     val privacyMode: Boolean = false,
     val autoDiscoverEnabled: Boolean = true,
     val enabledApps: Map<String, Boolean> = AppCatalog.BUILTIN_PLATFORMS.associate { it.id to true },
-    val lastAutoBanner: AutoBannerInfo? = null
+    val lastAutoBanner: AutoBannerInfo? = null,
+    val pendingBalanceSync: PendingBalanceSync? = null,
+    val recentRawEvents: List<RawSignalEvent> = emptyList()
 ) {
     val totalBalance: Double get() = round2(accounts.sumOf { it.balance })
     val totalAssets: Double get() = round2(accounts.filter { it.balance >= 0 }.sumOf { it.balance })
@@ -73,11 +90,14 @@ class LedgerRepository(private val appContext: Context) {
         private const val KEY_ENABLED_PREFIX = "app_enabled_"
         const val CHANNEL_ID = "qingzhang_auto_capture"
         private const val DEDUP_WINDOW_MS = 20_000L
+        private const val BALANCE_SYNC_WINDOW_MS = 60_000L
     }
 
     private val db = LedgerDatabaseHelper(appContext)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
+    private val rawEventsRing = ArrayDeque<RawSignalEvent>()
+    private var pendingSync: PendingBalanceSync? = null
 
     private val _uiState = MutableStateFlow(LedgerUiState())
     val uiState: StateFlow<LedgerUiState> = _uiState.asStateFlow()
@@ -98,10 +118,10 @@ class LedgerRepository(private val appContext: Context) {
             val mgr = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             val ch = NotificationChannel(
                 CHANNEL_ID,
-                "自动记账入账提醒",
+                "Ledger 自动记账与余额提醒",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "当清账自动识别到支出或收入并入账时发出提醒"
+                description = "当 Ledger 自动识别到收支或同步账户余额时发出提醒"
             }
             mgr?.createNotificationChannel(ch)
         }
@@ -113,10 +133,10 @@ class LedgerRepository(private val appContext: Context) {
     private fun seedInitialData() {
         val today = todayStr()
         val accounts = listOf(
-            AccountEntity("acc_wechat", "wechat", "微信零钱", "自动联动 · 零钱与零钱通", 2684.50, false, "", true),
-            AccountEntity("acc_alipay", "alipay", "支付宝 / 余额宝", "自动联动 · 实名账户", 8420.80, false, "", true),
-            AccountEntity("acc_cmb", "cmb", "招商银行储蓄卡", "尾号 8821 · 短信/App监听", 26530.00, false, "8821", true),
-            AccountEntity("acc_icbc", "icbc", "工商银行储蓄卡", "尾号 3409 · 短信/App监听", 14200.00, false, "3409", true),
+            AccountEntity("acc_wechat", "wechat", "微信零钱", "点击同步余额 · 零钱与零钱通", 2684.50, false, "", true),
+            AccountEntity("acc_alipay", "alipay", "支付宝 / 余额宝", "点击同步余额 · 实名账户", 8420.80, false, "", true),
+            AccountEntity("acc_cmb", "cmb", "招商银行储蓄卡", "尾号 8821 · 短信/App同步余额", 26530.00, false, "8821", true),
+            AccountEntity("acc_icbc", "icbc", "工商银行储蓄卡", "尾号 3409 · 短信/App同步余额", 14200.00, false, "3409", true),
             AccountEntity("acc_cash", "cash", "随身现金", "手动记账账户", 360.00, false, "", false)
         )
         accounts.forEach { db.upsertAccount(it) }
@@ -143,7 +163,7 @@ class LedgerRepository(private val appContext: Context) {
             )
         }
 
-        seedTx("tx_seed_1", "expense", 34.50, "food", "meituan", "acc_wechat", "12:20", "轻食沙拉（美团外卖）", "示例记录 · 可随时删除或重置")
+        seedTx("tx_seed_1", "expense", 34.50, "food", "meituan", "acc_wechat", "12:20", "轻食沙拉（美团外卖）", "示例记录 · 可随时清空")
         seedTx("tx_seed_2", "expense", 64.20, "food", "hema", "acc_alipay", "11:05", "盒马鲜生配送", "鲜奶与水果")
         seedTx("tx_seed_3", "expense", 18.90, "food", "taobao_flash", "acc_alipay", "09:40", "瑞幸咖啡（淘宝闪购）", "生椰拿铁小时达")
         seedTx("tx_seed_4", "expense", 268.00, "daily", "samsclub", "acc_cmb", "09:10", "Sam's Club 山姆采购", "烤鸡、牛奶与抽纸")
@@ -160,6 +180,8 @@ class LedgerRepository(private val appContext: Context) {
     }
 
     private fun refreshStateLocked(banner: AutoBannerInfo? = _uiState.value.lastAutoBanner) {
+        val activePending = pendingSync?.takeIf { System.currentTimeMillis() <= it.expiresAtMs }
+        if (activePending == null) pendingSync = null
         _uiState.value = LedgerUiState(
             accounts = db.getAllAccounts(),
             transactions = db.getAllTransactions(),
@@ -170,8 +192,82 @@ class LedgerRepository(private val appContext: Context) {
             privacyMode = prefs.getBoolean(KEY_PRIVACY, false),
             autoDiscoverEnabled = prefs.getBoolean(KEY_AUTO_DISCOVER, true),
             enabledApps = loadEnabledAppsMap(),
-            lastAutoBanner = banner
+            lastAutoBanner = banner,
+            pendingBalanceSync = activePending,
+            recentRawEvents = rawEventsRing.toList()
         )
+    }
+
+    private fun pushRawSignalLocked(source: String, appLabel: String, preview: String, status: String) {
+        rawEventsRing.addFirst(
+            RawSignalEvent(
+                id = "raw_${System.currentTimeMillis()}_${rawEventsRing.size}",
+                time = nowTimeStr(),
+                source = source,
+                appLabel = appLabel.ifBlank { "系统" },
+                preview = preview.take(64),
+                status = status
+            )
+        )
+        while (rawEventsRing.size > 15) rawEventsRing.removeLast()
+    }
+
+    /**
+     * Opt-in user-triggered balance sync window: when the user taps "跳转同步余额" on WeChat/Alipay/Bank,
+     * Ledger listens for 60 seconds via AccessibilityService so when the user views their balance page,
+     * the displayed balance is synced locally on-device with zero passwords or cloud upload.
+     */
+    fun armBalanceSync(accountId: String, targetPackages: List<String>) = synchronized(lock) {
+        val acc = db.getAllAccounts().find { it.id == accountId } ?: return
+        pendingSync = PendingBalanceSync(
+            accountId = acc.id,
+            accountName = acc.name,
+            targetPackages = targetPackages,
+            expiresAtMs = System.currentTimeMillis() + BALANCE_SYNC_WINDOW_MS
+        )
+        refreshStateLocked()
+    }
+
+    fun cancelBalanceSync() = synchronized(lock) {
+        pendingSync = null
+        refreshStateLocked()
+    }
+
+    fun isWaitingForBalanceSync(packageName: String): Boolean = synchronized(lock) {
+        val p = pendingSync ?: return false
+        if (System.currentTimeMillis() > p.expiresAtMs) {
+            pendingSync = null
+            return false
+        }
+        p.targetPackages.isEmpty() || packageName in p.targetPackages
+    }
+
+    fun ingestBalanceScreenText(rawText: String, packageName: String, appLabel: String?): Boolean = synchronized(lock) {
+        val p = pendingSync ?: return false
+        if (System.currentTimeMillis() > p.expiresAtMs) {
+            pendingSync = null
+            refreshStateLocked()
+            return false
+        }
+        if (p.targetPackages.isNotEmpty() && packageName !in p.targetPackages) return false
+
+        val detectedBal = SmartTransactionParser.extractBalanceSnapshot(rawText) ?: return false
+        val acc = db.getAllAccounts().find { it.id == p.accountId } ?: return false
+        val signedBal = if (acc.isCredit && detectedBal > 0) -detectedBal else detectedBal
+        val updated = acc.copy(
+            balance = round2(signedBal),
+            subLabel = "已本机同步余额 · ${todayStr().substring(5)} ${nowTimeStr()}",
+            autoLinked = true
+        )
+        db.upsertAccount(updated)
+        pendingSync = null
+        pushRawSignalLocked("无障碍", appLabel ?: updated.name, "同步余额 ¥${String.format(Locale.CHINA, "%.2f", updated.balance)}", "已同步余额")
+        refreshStateLocked()
+        postSimpleNotification(
+            title = "Ledger 已同步「${updated.name}」余额",
+            body = "当前账户余额 ¥${String.format(Locale.CHINA, "%.2f", updated.balance)} · 总余额 ¥${String.format(Locale.CHINA, "%.2f", _uiState.value.totalBalance)}"
+        )
+        true
     }
 
     fun dismissBanner() {
@@ -220,9 +316,9 @@ class LedgerRepository(private val appContext: Context) {
         val finalBal = if (isCredit && balance > 0) -balance else balance
         val ch = AppCatalog.getChannel(channel)
         val sub = when {
-            ch.group == "bank" -> "尾号 ${cardLast4.ifBlank { "0000" }} · 短信/通知联动"
+            ch.group == "bank" -> "尾号 ${cardLast4.ifBlank { "0000" }} · 短信/App同步余额"
             ch.group == "cash" -> "手动记账账户"
-            else -> "通知监听自动联动"
+            else -> "点击同步余额 · 通知自动联动"
         }
         db.upsertAccount(
             AccountEntity(
@@ -332,11 +428,6 @@ class LedgerRepository(private val appContext: Context) {
         refreshStateLocked()
     }
 
-    /**
-     * Core ingestion pipeline called by NotificationListenerService, AccessibilityService,
-     * BankSmsReceiver, and the built-in Simulator. Includes smart 20-second cross-app deduplication
-     * (e.g. Meituan notification + WeChat payment notification for the exact same order merge into 1 record!).
-     */
     fun ingestAutoCapturedText(
         rawText: String,
         packageName: String? = null,
@@ -345,6 +436,11 @@ class LedgerRepository(private val appContext: Context) {
         strictMode: Boolean = true,
         showSystemNotification: Boolean = true
     ): AutoBannerInfo? = synchronized(lock) {
+        val sourceLabel = when (sourceTag) {
+            "auto_a11y" -> "无障碍"
+            "auto_sms" -> "短信"
+            else -> "通知"
+        }
         val accounts = db.getAllAccounts()
         val rules = db.getAllCustomRules()
         val enabledMap = loadEnabledAppsMap()
@@ -359,12 +455,21 @@ class LedgerRepository(private val appContext: Context) {
             enabledApps = enabledMap,
             autoDiscoverEnabled = autoDiscover,
             strictMode = strictMode
-        ) ?: return null
+        )
 
-        // Check if this is a previously discovered app that the user explicitly turned off
+        if (parsed == null) {
+            pushRawSignalLocked(sourceLabel, appLabel ?: packageName.orEmpty(), rawText, "已过滤/非收支")
+            refreshStateLocked()
+            return null
+        }
+
         if (parsed.isAutoDiscovered) {
             val existingDisc = db.getAllDiscoveredApps().find { it.id == parsed.appId }
-            if (existingDisc != null && !existingDisc.enabled) return null
+            if (existingDisc != null && !existingDisc.enabled) {
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "该App开关已关闭")
+                refreshStateLocked()
+                return null
+            }
             if (existingDisc == null) {
                 db.upsertDiscoveredApp(
                     DiscoveredAppEntity(
@@ -392,7 +497,6 @@ class LedgerRepository(private val appContext: Context) {
             val prevIsGeneric = AppCatalog.getBuiltinPlatform(recentSame.appId)?.isGenericWallet == true
             val newIsGeneric = parsed.isGenericWallet
             if (prevIsGeneric && !newIsGeneric) {
-                // Upgrade generic wallet record ("微信") with specific shopping app ("美团"/"淘宝闪购"/"山姆")!
                 val upgraded = recentSame.copy(
                     appId = parsed.appId,
                     appName = parsed.appName,
@@ -403,23 +507,30 @@ class LedgerRepository(private val appContext: Context) {
                     note = "${recentSame.note} | 合并自${parsed.appName}"
                 )
                 db.upsertTransaction(upgraded)
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已合并防重")
                 refreshStateLocked()
                 return null
             }
             if (!prevIsGeneric && newIsGeneric && recentSame.accountId != parsed.accountId) {
-                // Keep specific shopping app, enrich accurate payment account (adjusting balance cleanly)
                 applyBalanceDeltaLocked(recentSame.type, recentSame.amount, recentSame.accountId, null, -1.0)
                 val enriched = recentSame.copy(accountId = parsed.accountId)
                 db.upsertTransaction(enriched)
-                applyBalanceDeltaLocked(enriched.type, enriched.amount, enriched.accountId, null, 1.0)
+                if (parsed.reportedBalance != null) {
+                    db.getAllAccounts().find { it.id == parsed.accountId }?.let {
+                        db.upsertAccount(it.copy(balance = round2(parsed.reportedBalance)))
+                    }
+                } else {
+                    applyBalanceDeltaLocked(enriched.type, enriched.amount, enriched.accountId, null, 1.0)
+                }
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已补充扣款账户")
                 refreshStateLocked()
                 return null
             }
-            // Same transaction already recorded within 20s -> skip duplicate!
+            pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "20秒内已防重跳过")
+            refreshStateLocked()
             return null
         }
 
-        // Insert new transaction and update linked account balance
         val timeNow = nowTimeStr()
         val tx = TransactionEntity(
             id = "tx_${UUID.randomUUID().toString().take(12)}",
@@ -440,7 +551,16 @@ class LedgerRepository(private val appContext: Context) {
             createdAt = now
         )
         db.upsertTransaction(tx)
-        applyBalanceDeltaLocked(tx.type, tx.amount, tx.accountId, null, 1.0)
+
+        // If bank SMS/notification reported an exact post-transaction balance, calibrate directly; otherwise apply delta!
+        if (parsed.reportedBalance != null) {
+            db.getAllAccounts().find { it.id == tx.accountId }?.let { acc ->
+                val signed = if (acc.isCredit && parsed.reportedBalance > 0) -parsed.reportedBalance else parsed.reportedBalance
+                db.upsertAccount(acc.copy(balance = round2(signed), subLabel = "动账实时同步 · ${todayStr().substring(5)} $timeNow"))
+            }
+        } else {
+            applyBalanceDeltaLocked(tx.type, tx.amount, tx.accountId, null, 1.0)
+        }
 
         val accName = db.getAllAccounts().find { it.id == tx.accountId }?.name ?: ""
         val log = CaptureLogEntity(
@@ -459,6 +579,7 @@ class LedgerRepository(private val appContext: Context) {
             txId = tx.id
         )
         db.insertLog(log)
+        pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已自动入账")
 
         val catName = AppCatalog.getCategory(tx.type, tx.categoryId).name
         val banner = AutoBannerInfo(
@@ -476,12 +597,17 @@ class LedgerRepository(private val appContext: Context) {
         refreshStateLocked(banner = banner)
 
         if (showSystemNotification) {
-            postAutoRecordedNotification(banner, _uiState.value.totalBalance)
+            val sign = if (banner.type == "income") "+" else "-"
+            val dirLabel = if (banner.type == "income") "收入" else "支出"
+            postSimpleNotification(
+                title = "⚡ Ledger 已自动记账：${banner.appName}$dirLabel $sign¥${String.format(Locale.CHINA, "%.2f", banner.amount)}",
+                body = "${banner.categoryName} · ${banner.merchant}（${banner.accountName}）｜总余额 ¥${String.format(Locale.CHINA, "%.2f", _uiState.value.totalBalance)}"
+            )
         }
         banner
     }
 
-    private fun postAutoRecordedNotification(info: AutoBannerInfo, newTotal: Double) {
+    private fun postSimpleNotification(title: String, body: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 appContext,
@@ -495,15 +621,10 @@ class LedgerRepository(private val appContext: Context) {
         }
         val pi = PendingIntent.getActivity(
             appContext,
-            info.txId.hashCode(),
+            title.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val sign = if (info.type == "income") "+" else "-"
-        val dirLabel = if (info.type == "income") "收入" else "支出"
-        val title = "⚡ 已自动记账：${info.appName}$dirLabel $sign¥${String.format(Locale.CHINA, "%.2f", info.amount)}"
-        val body = "${info.categoryName} · ${info.merchant}（${info.accountName}）｜总余额 ¥${String.format(Locale.CHINA, "%.2f", newTotal)}"
-
         val notif = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_edit)
             .setContentTitle(title)
@@ -512,20 +633,13 @@ class LedgerRepository(private val appContext: Context) {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        mgr.notify(info.txId.hashCode(), notif)
+        mgr.notify(System.currentTimeMillis().toInt(), notif)
     }
 
-    /**
-     * Imports real WeChat / Alipay exported CSV bills (supporting UTF-8 and GB18030/GBK).
-     */
     fun importCsvBytes(bytes: ByteArray, targetAccountId: String): Int = synchronized(lock) {
         var text = String(bytes, Charsets.UTF_8)
         if (!text.contains("交易时间")) {
-            text = try {
-                String(bytes, Charset.forName("GB18030"))
-            } catch (_: Exception) {
-                text
-            }
+            text = try { String(bytes, Charset.forName("GB18030")) } catch (_: Exception) { text }
         }
         val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val headerIdx = lines.indexOfFirst { it.contains("交易时间") && (it.contains("金额") || it.contains("收/支")) }

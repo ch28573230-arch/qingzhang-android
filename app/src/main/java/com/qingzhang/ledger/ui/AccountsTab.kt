@@ -3,8 +3,10 @@ package com.qingzhang.ledger.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -21,8 +23,12 @@ import com.qingzhang.ledger.model.AppCatalog
 @Composable
 fun AccountsTab(
     state: LedgerUiState,
+    accessibilityGranted: Boolean,
     onAddAccount: () -> Unit,
     onSelectAccount: (AccountEntity) -> Unit,
+    onSyncAccountBalance: (AccountEntity) -> Unit,
+    onCancelBalanceSync: () -> Unit,
+    onLaunchPlatform: (String, List<String>) -> Unit,
     onImportCsv: () -> Unit,
     onExportCsv: () -> Unit
 ) {
@@ -35,6 +41,29 @@ fun AccountsTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Active Opt-In Balance Sync Status Banner
+        state.pendingBalanceSync?.let { pending ->
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("⚡ 正在等待同步「${pending.accountName}」余额", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("打开对应 App 的零钱/余额/账户页，本机将自动读取显示余额（60秒内有效）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        TextButton(onClick = onCancelBalanceSync) { Text("取消", fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+
         // Total Net Worth Card
         item {
             Surface(
@@ -87,6 +116,29 @@ fun AccountsTab(
             }
         }
 
+        // Transparent Explanation of Platform Jump & On-Device Balance Sync
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (accessibilityGranted) "⚡ 本机余额联动已就绪（无障碍已开启）" else "💡 跳转第三方 App 同步余额说明",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "微信/支付宝/银行未开放服务端余额读取 API。点击下方账户的「同步余额」会直接跳转对应 App，打开余额页即可在手机本地离线读取并更新总余额（同时支持从银行动账短信自动校准余额），绝不索取密码。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+
         // Import & Export CSV Cards
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -118,13 +170,47 @@ fun AccountsTab(
         }
 
         if (ewallets.isNotEmpty()) {
-            item { AccountGroupCard("微信 / 支付宝账户", ewallets, state.privacyMode, onSelectAccount) }
+            item { AccountGroupCard("微信 / 支付宝账户", ewallets, state.privacyMode, true, onSelectAccount, onSyncAccountBalance) }
         }
         if (banks.isNotEmpty()) {
-            item { AccountGroupCard("银行卡账户（支持尾号短信匹配）", banks, state.privacyMode, onSelectAccount) }
+            item { AccountGroupCard("银行卡账户（支持短信与跳转同步）", banks, state.privacyMode, true, onSelectAccount, onSyncAccountBalance) }
         }
         if (cash.isNotEmpty()) {
-            item { AccountGroupCard("现金与其他账户", cash, state.privacyMode, onSelectAccount) }
+            item { AccountGroupCard("现金与其他账户", cash, state.privacyMode, false, onSelectAccount, onSyncAccountBalance) }
+        }
+
+        // Quick Jump to Installed Platforms to view orders / export bills
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("一键跳转第三方平台查看订单 / 余额", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppCatalog.BUILTIN_PLATFORMS.forEach { p ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clickable { onLaunchPlatform(p.name, p.packages) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AppBadge(p.shortLabel, p.bgHex, p.fgHex, 22.dp)
+                                    Text(p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         item { Spacer(Modifier.height(72.dp)) }
@@ -136,7 +222,9 @@ private fun AccountGroupCard(
     title: String,
     accounts: List<AccountEntity>,
     privacy: Boolean,
-    onSelect: (AccountEntity) -> Unit
+    supportsAppJumpSync: Boolean,
+    onSelect: (AccountEntity) -> Unit,
+    onSync: (AccountEntity) -> Unit
 ) {
     val subTotal = accounts.sumOf { it.balance }
     Surface(
@@ -164,21 +252,37 @@ private fun AccountGroupCard(
                         .clickable { onSelect(acc) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AppBadge(ch.shortLabel, ch.colorHex, 0xFFFFFFFF, 36.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(acc.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(acc.subLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(acc.subLabel, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             formatMoney(acc.balance, privacy),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (acc.balance < 0) ExpenseRed else MaterialTheme.colorScheme.onSurface
                         )
-                        Text("点击校准", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (supportsAppJumpSync) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.clickable { onSync(acc) }
+                            ) {
+                                Text(
+                                    text = "跳转同步余额",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else {
+                            Text("点击校准", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

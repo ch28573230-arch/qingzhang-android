@@ -23,6 +23,40 @@ data class AndroidPermissionStatus(
 
 object PermissionHelper {
 
+    private val CHANNEL_PACKAGES: Map<String, List<String>> = mapOf(
+        "wechat" to listOf("com.tencent.mm"),
+        "alipay" to listOf("com.eg.android.AlipayGphone"),
+        "cmb" to listOf("cmb.pb", "com.cmbchina.ccd.pluto.cmbActivity"),
+        "icbc" to listOf("com.icbc"),
+        "ccb" to listOf("com.chinamworld.main"),
+        "abc" to listOf("com.android.bankabc"),
+        "boc" to listOf("com.chinamworld.bocmbci"),
+        "bocom" to listOf("com.bankcomm.Bankcomm"),
+        "pingan" to listOf("com.pingan.paces.ccms")
+    )
+
+    fun packagesForChannel(channel: String): List<String> = CHANNEL_PACKAGES[channel].orEmpty()
+
+    fun launchTargetChannelApp(context: Context, channel: String): Boolean {
+        return launchAnyPackage(context, packagesForChannel(channel))
+    }
+
+    fun launchAnyPackage(context: Context, packages: List<String>): Boolean {
+        val pm = context.packageManager
+        for (pkg in packages) {
+            try {
+                val launch = pm.getLaunchIntentForPackage(pkg)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launch)
+                    return true
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
     fun checkAll(context: Context): AndroidPermissionStatus {
         return AndroidPermissionStatus(
             notificationListenerGranted = isNotificationListenerEnabled(context),

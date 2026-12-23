@@ -374,6 +374,43 @@ fun AutoCaptureTab(
             }
         }
 
+        // 7. Live Raw Android Signal Diagnostics (for real-device verification)
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("实时监听诊断（最近接收的原始系统信号）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("付款或收到推送后，这里会实时显示 Android 捕获的原始事件与处理结果", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.recentRawEvents.isEmpty()) {
+                        Text("等待接收通知 / 无障碍页面 / 银行短信事件...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        state.recentRawEvents.take(8).forEach { ev ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("[${ev.source}] ${ev.appLabel}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "${ev.status} · ${ev.time}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (ev.status.startsWith("已自动") || ev.status.startsWith("已同步")) IncomeGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(ev.preview, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(72.dp)) }
     }
 }

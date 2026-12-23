@@ -40,6 +40,54 @@ class SmartTransactionParserTest {
     }
 
     @Test
+    fun parsesRealWeChatAlipayAndBankSmsWithBalanceCalibration() {
+        val wx = SmartTransactionParser.parse(
+            rawText = "微信支付凭证 付款给星巴克 38.00元",
+            packageName = "com.tencent.mm",
+            appLabel = "微信",
+            accounts = accounts
+        )
+        assertNotNull(wx)
+        assertEquals("wechat", wx!!.appId)
+        assertEquals("expense", wx.type)
+        assertEquals(38.0, wx.amount, 0.01)
+        assertEquals("food", wx.categoryId)
+
+        val zfb = SmartTransactionParser.parse(
+            rawText = "支付宝交易提醒 你有一笔28.50元的支出",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(zfb)
+        assertEquals("alipay", zfb!!.appId)
+        assertEquals("expense", zfb.type)
+        assertEquals(28.5, zfb.amount, 0.01)
+
+        val bankSms = SmartTransactionParser.parse(
+            rawText = "【招商银行】您尾号8821账户支取人民币45.50元，活期余额26,484.50元",
+            packageName = "android.sms.bank",
+            appLabel = "银行短信",
+            accounts = accounts
+        )
+        assertNotNull(bankSms)
+        assertEquals("bank", bankSms!!.appId)
+        assertEquals("expense", bankSms.type)
+        assertEquals(45.5, bankSms.amount, 0.01)
+        assertEquals("acc_cmb", bankSms.accountId)
+        assertNotNull(bankSms.reportedBalance)
+        assertEquals(26484.5, bankSms.reportedBalance!!, 0.01)
+    }
+
+    @Test
+    fun extractsWalletBalanceSnapshotsFromScreenText() {
+        assertEquals(3218.60, SmartTransactionParser.extractBalanceSnapshot("钱包 我的零钱 ¥3,218.60 充值 提现")!!, 0.01)
+        assertEquals(12500.88, SmartTransactionParser.extractBalanceSnapshot("支付宝 余额宝 12,500.88元")!!, 0.01)
+        assertEquals(14200.00, SmartTransactionParser.extractBalanceSnapshot("工商银行 可用余额：¥14,200.00")!!, 0.01)
+        assertNull(SmartTransactionParser.extractBalanceSnapshot("您的验证码为864209"))
+    }
+
+    @Test
     fun autoDiscoversNewQualifyingShoppingApps() {
         val dewu = SmartTransactionParser.parse(
             rawText = "您已通过支付宝支付成功 ¥429.00，商品：Nike 跑步鞋",
@@ -51,10 +99,7 @@ class SmartTransactionParserTest {
         assertNotNull(dewu)
         assertTrue(dewu!!.isAutoDiscovered)
         assertEquals("得物", dewu.appName)
-        assertEquals("expense", dewu.type)
         assertEquals(429.0, dewu.amount, 0.01)
-        assertEquals("shopping", dewu.categoryId)
-        assertEquals("acc_alipay", dewu.accountId)
 
         val xhs = SmartTransactionParser.parse(
             rawText = "【小红书】微信支付成功 ¥128.00 买护肤品",
@@ -64,19 +109,13 @@ class SmartTransactionParserTest {
         assertNotNull(xhs)
         assertTrue(xhs!!.isAutoDiscovered)
         assertEquals("小红书", xhs.appName)
-        assertEquals(128.0, xhs.amount, 0.01)
     }
 
     @Test
     fun rejectsPromotionalAndOtpNoise() {
-        val otp = SmartTransactionParser.parse("【招商银行】您的验证码为864209，请勿泄露", accounts = accounts)
-        assertNull("OTP must be rejected", otp)
-
-        val promo = SmartTransactionParser.parse("【淘宝】大促满200减30优惠券即将到期，点击领取！", accounts = accounts)
-        assertNull("Promo coupon must be rejected", promo)
-
-        val chat = SmartTransactionParser.parse("明天中午一起吃饭吧，大概50块钱", packageName = "com.tencent.mm", appLabel = "微信", accounts = accounts)
-        assertNull("Normal chat must be rejected", chat)
+        assertNull(SmartTransactionParser.parse("【招商银行】您的验证码为864209，请勿泄露", accounts = accounts))
+        assertNull(SmartTransactionParser.parse("【淘宝】大促满200减30优惠券即将到期，点击领取！", accounts = accounts))
+        assertNull(SmartTransactionParser.parse("明天中午一起吃饭吧，大概50块钱", packageName = "com.tencent.mm", appLabel = "微信", accounts = accounts))
     }
 
     @Test

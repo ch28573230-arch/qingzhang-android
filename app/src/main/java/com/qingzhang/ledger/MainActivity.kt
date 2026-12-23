@@ -12,11 +12,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -34,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qingzhang.ledger.data.AutoBannerInfo
 import com.qingzhang.ledger.model.AccountEntity
+import com.qingzhang.ledger.model.AppCatalog
 import com.qingzhang.ledger.model.TransactionEntity
 import com.qingzhang.ledger.ui.*
 import com.qingzhang.ledger.util.PermissionHelper
@@ -49,7 +50,7 @@ class MainActivity : ComponentActivity() {
         val repo = QingZhangApp.getRepository(applicationContext)
         setContent {
             QingZhangTheme {
-                QingZhangRootApp(repo)
+                LedgerRootApp(repo)
             }
         }
     }
@@ -57,7 +58,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
+private fun LedgerRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by repo.uiState.collectAsState()
@@ -68,7 +69,6 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
     var selectedMonth by remember { mutableStateOf(SimpleDateFormat("yyyy-MM", Locale.CHINA).format(Date())) }
     var permStatus by remember { mutableStateOf(PermissionHelper.checkAll(context)) }
 
-    // Modals
     var showRecordDialog by remember { mutableStateOf(false) }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var showAddAccount by remember { mutableStateOf(false) }
@@ -76,7 +76,6 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
     var showAddRule by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
-    // Refresh real Android permissions every time user returns from System Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -89,7 +88,7 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
 
     val smsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permStatus = PermissionHelper.checkAll(context)
-        scope.launch { snackbarHostState.showSnackbar(if (granted) "已开启银行动账短信识别" else "未授予短信权限，可仅使用通知监听") }
+        scope.launch { snackbarHostState.showSnackbar(if (granted) "已开启银行动账短信识别与余额自动校准" else "未授予短信权限，可继续使用通知与无障碍监听") }
     }
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -129,10 +128,10 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
     }
 
     val headerInfo = when (activeTab) {
-        "auto" -> "自动记账引擎" to "13大内置平台 + 全平台泛化自动识别"
-        "stats" -> "多维统计" to "各 App 消费排行与收支类型洞察"
-        "accounts" -> "资产与总余额" to "全渠道余额实时联动与账单导入"
-        else -> "清账" to if (permStatus.notificationListenerGranted || permStatus.accessibilityGranted) "Android 实时监听运行中" else "点「自动记账」开启系统监听"
+        "auto" -> "Ledger · 自动记账" to "13大内置平台 + 全平台泛化自动识别"
+        "stats" -> "Ledger · 多维统计" to "各 App 消费排行与收支类型洞察"
+        "accounts" -> "Ledger · 资产余额" to "跳转同步余额 · 银行短信自动校准"
+        else -> "Ledger" to if (permStatus.notificationListenerGranted || permStatus.accessibilityGranted) "Android 实时监听运行中" else "点「自动记账」开启系统监听"
     }
 
     Scaffold(
@@ -190,7 +189,7 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                 NavigationBarItem(
                     selected = activeTab == "ledger",
                     onClick = { activeTab = "ledger" },
-                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "明细") },
+                    icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = "明细") },
                     label = { Text("明细", fontSize = 12.sp) }
                 )
                 NavigationBarItem(
@@ -272,17 +271,47 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                 "stats" -> StatsTab(state = state, selectedMonth = selectedMonth)
                 "accounts" -> AccountsTab(
                     state = state,
+                    accessibilityGranted = permStatus.accessibilityGranted,
                     onAddAccount = { showAddAccount = true },
                     onSelectAccount = { selectedAccount = it },
+                    onSyncAccountBalance = { acc ->
+                        if (!permStatus.accessibilityGranted) {
+                            scope.launch {
+                                val res = snackbarHostState.showSnackbar(
+                                    message = "需先开启「无障碍页面识别」才能在打开钱包余额页时自动读取余额",
+                                    actionLabel = "去开启"
+                                )
+                                if (res == SnackbarResult.ActionPerformed) {
+                                    PermissionHelper.openAccessibilitySettings(context)
+                                }
+                            }
+                        } else {
+                            val pkgs = PermissionHelper.packagesForChannel(acc.channel)
+                            repo.armBalanceSync(acc.id, pkgs)
+                            val launched = PermissionHelper.launchTargetChannelApp(context, acc.channel)
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (launched) "已跳转至「${acc.name}」，打开余额页将自动同步（60秒内有效）"
+                                    else "手机上未检测到对应 App，可点击账户卡片手动校准余额"
+                                )
+                            }
+                        }
+                    },
+                    onCancelBalanceSync = { repo.cancelBalanceSync() },
+                    onLaunchPlatform = { name, pkgs ->
+                        val ok = PermissionHelper.launchAnyPackage(context, pkgs)
+                        if (!ok) {
+                            scope.launch { snackbarHostState.showSnackbar("未在手机上检测到已安装的「$name」App") }
+                        }
+                    },
                     onImportCsv = { csvImportLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
                     onExportCsv = {
                         val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
-                        csvExportLauncher.launch("清账导出_$today.csv")
+                        csvExportLauncher.launch("Ledger_Export_$today.csv")
                     }
                 )
             }
 
-            // Floating Auto-Bookkeeping Confirmation Banner
             state.lastAutoBanner?.let { banner ->
                 AutoCapturedBanner(
                     banner = banner,
@@ -318,7 +347,7 @@ private fun QingZhangRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
             onSave = { type, amount, catId, appId, accId, toAccId, date, merchant, note ->
                 val ed = editingTx
                 if (ed != null) {
-                    val built = com.qingzhang.ledger.model.AppCatalog.getBuiltinPlatform(appId)
+                    val built = AppCatalog.getBuiltinPlatform(appId)
                     val disc = state.discoveredApps.find { it.id == appId }
                     repo.updateTransaction(
                         ed.copy(
