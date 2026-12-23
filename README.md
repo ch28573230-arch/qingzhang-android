@@ -15,7 +15,9 @@
 
 ## 下载与安装
 
-前往本仓库 **[Releases](../../releases/latest)** 页面下载最新 `QingZhang-v1.0.0-release.apk` 并安装到 Android 8.0+ 手机。
+- **直接点击下载 APK（手机/电脑浏览器均适用）**：[QingZhang-v1.0.0-release.apk (11 MB)](https://github.com/ch28573230-arch/qingzhang-android/raw/main/dist/QingZhang-v1.0.0-release.apk)
+- **版本发布页**：[v1.0.0 Release](https://github.com/ch28573230-arch/qingzhang-android/releases/tag/v1.0.0)
+- **SHA-256**：`468c71328318c29ba9c245774e1f0c51b9fb5422dffbda6cf0f4f011c9ddf4f0`
 
 ### 首次开启自动记账权限
 1. 打开「清账」→ 切换到 **「自动记账」** 页；
