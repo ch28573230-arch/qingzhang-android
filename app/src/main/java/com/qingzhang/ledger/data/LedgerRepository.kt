@@ -56,7 +56,9 @@ data class LedgerUiState(
     val enabledApps: Map<String, Boolean> = AppCatalog.BUILTIN_PLATFORMS.associate { it.id to true },
     val lastAutoBanner: AutoBannerInfo? = null,
     val pendingBalanceSync: PendingBalanceSync? = null,
-    val recentRawEvents: List<RawSignalEvent> = emptyList()
+    val recentRawEvents: List<RawSignalEvent> = emptyList(),
+    val notificationServiceBound: Boolean = false,
+    val accessibilityServiceBound: Boolean = false
 ) {
     val totalBalance: Double get() = round2(accounts.sumOf { it.balance })
     val totalAssets: Double get() = round2(accounts.filter { it.balance >= 0 }.sumOf { it.balance })
@@ -96,8 +98,9 @@ class LedgerRepository(private val appContext: Context) {
     private val db = LedgerDatabaseHelper(appContext)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
-    private val rawEventsRing = ArrayDeque<RawSignalEvent>()
     private var pendingSync: PendingBalanceSync? = null
+    @Volatile private var notifBound = false
+    @Volatile private var a11yBound = false
 
     private val _uiState = MutableStateFlow(LedgerUiState())
     val uiState: StateFlow<LedgerUiState> = _uiState.asStateFlow()
@@ -109,6 +112,20 @@ class LedgerRepository(private val appContext: Context) {
                 seedInitialData()
                 prefs.edit().putBoolean(KEY_INITIALIZED, true).apply()
             }
+            refreshStateLocked()
+        }
+    }
+
+    fun setNotificationConnected(connected: Boolean) = synchronized(lock) {
+        if (notifBound != connected) {
+            notifBound = connected
+            refreshStateLocked()
+        }
+    }
+
+    fun setAccessibilityConnected(connected: Boolean) = synchronized(lock) {
+        if (a11yBound != connected) {
+            a11yBound = connected
             refreshStateLocked()
         }
     }
@@ -194,22 +211,23 @@ class LedgerRepository(private val appContext: Context) {
             enabledApps = loadEnabledAppsMap(),
             lastAutoBanner = banner,
             pendingBalanceSync = activePending,
-            recentRawEvents = rawEventsRing.toList()
+            recentRawEvents = db.getRecentRawSignals(),
+            notificationServiceBound = notifBound,
+            accessibilityServiceBound = a11yBound
         )
     }
 
     private fun pushRawSignalLocked(source: String, appLabel: String, preview: String, status: String) {
-        rawEventsRing.addFirst(
+        db.insertRawSignal(
             RawSignalEvent(
-                id = "raw_${System.currentTimeMillis()}_${rawEventsRing.size}",
+                id = "raw_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}",
                 time = nowTimeStr(),
                 source = source,
                 appLabel = appLabel.ifBlank { "系统" },
-                preview = preview.take(64),
+                preview = preview.take(90),
                 status = status
             )
         )
-        while (rawEventsRing.size > 15) rawEventsRing.removeLast()
     }
 
     /**

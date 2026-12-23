@@ -29,6 +29,7 @@ fun AutoCaptureTab(
     selectedMonth: String,
     onOpenNotificationSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit,
     onRequestSmsPermission: () -> Unit,
     onRequestPostNotificationPermission: () -> Unit,
     onRequestBatteryWhitelist: () -> Unit,
@@ -51,7 +52,7 @@ fun AutoCaptureTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Real Android System Permission Setup Card
+        // 1. Real Android System Permission Setup Card + Live Bound Heartbeat
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -66,27 +67,47 @@ fun AutoCaptureTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Android 自动记账权限配置", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("开启通知使用权或无障碍后，付款/收款自动记录", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val liveHint = buildString {
+                                append("通知服务：")
+                                append(if (state.notificationServiceBound) "运行中 ✓" else if (permStatus.notificationListenerGranted) "已授权(待重连)" else "未开启")
+                                append(" · 无障碍：")
+                                append(if (state.accessibilityServiceBound) "运行中 ✓" else if (permStatus.accessibilityGranted) "已授权(待重连)" else "未开启")
+                            }
+                            Text(
+                                text = liveHint,
+                                fontSize = 12.sp,
+                                color = if (state.notificationServiceBound || state.accessibilityServiceBound) IncomeGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (!permStatus.notificationListenerGranted || !permStatus.accessibilityGranted) {
+                        OutlinedButton(
+                            onClick = onOpenAppDetailsSettings,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("遇到「限制性设置」灰掉？点此打开 Ledger 应用信息 → 右上角 ⋮ 允许", fontSize = 12.sp)
                         }
                     }
 
                     PermissionRow(
                         title = "1. 通知使用权（核心必开）",
-                        desc = "监听美团/京东/拼多多/淘宝/抖音/闲鱼/盒马/山姆/微信/支付宝/银行等推送",
+                        desc = "监听支付宝/微信/美团/京东/拼多多/淘宝/抖音/闲鱼/盒马/山姆/银行等收支推送",
                         granted = permStatus.notificationListenerGranted,
                         onAction = onOpenNotificationSettings
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     PermissionRow(
-                        title = "2. 无障碍页面识别（推荐开启）",
-                        desc = "识别淘宝闪购/抖音商城/闲鱼/盒马/山姆支付成功页面，无通知也能记",
+                        title = "2. 无障碍页面识别（核心推荐）",
+                        desc = "直接识别支付宝转账/收款/付款成功页及淘宝闪购/微信/抖音商城页面，无推送也能记",
                         granted = permStatus.accessibilityGranted,
                         onAction = onOpenAccessibilitySettings
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     PermissionRow(
                         title = "3. 银行动账短信识别（可选）",
-                        desc = "自动解析银行卡刷卡扣款、工资入账短信",
+                        desc = "自动解析银行卡刷卡扣款、工资入账短信并校准银行卡余额",
                         granted = permStatus.smsGranted,
                         onAction = onRequestSmsPermission
                     )
@@ -95,7 +116,7 @@ fun AutoCaptureTab(
                         title = "4. 入账通知提醒 + 省电白名单",
                         desc = if (permStatus.postNotificationGranted && permStatus.batteryOptimizationIgnored)
                             "已全部开启，后台监听稳定运行"
-                        else "建议开启以防止国产 ROM 杀后台",
+                        else "建议开启以防止三星/国产 ROM 杀后台",
                         granted = permStatus.postNotificationGranted && permStatus.batteryOptimizationIgnored,
                         onAction = {
                             if (!permStatus.postNotificationGranted) onRequestPostNotificationPermission()

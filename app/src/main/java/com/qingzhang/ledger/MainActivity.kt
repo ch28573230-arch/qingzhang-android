@@ -229,6 +229,7 @@ private fun LedgerRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                     selectedMonth = selectedMonth,
                     onOpenNotificationSettings = { PermissionHelper.openNotificationListenerSettings(context) },
                     onOpenAccessibilitySettings = { PermissionHelper.openAccessibilitySettings(context) },
+                    onOpenAppDetailsSettings = { PermissionHelper.openAppDetailsSettings(context) },
                     onRequestSmsPermission = { smsLauncher.launch(Manifest.permission.RECEIVE_SMS) },
                     onRequestPostNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

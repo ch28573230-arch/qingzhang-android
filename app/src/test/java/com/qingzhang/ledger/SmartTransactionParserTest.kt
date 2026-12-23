@@ -40,6 +40,90 @@ class SmartTransactionParserTest {
     }
 
     @Test
+    fun parsesRealAlipayIncomeReceiptsAndTransfersAccurately() {
+        // 1. Alipay QR code receipt notification: "张三通过扫码向你付款50.00元" (MUST be INCOME, NOT expense!)
+        val qrIncome = SmartTransactionParser.parse(
+            rawText = "收钱码收款提醒 张三通过扫码向你付款50.00元",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(qrIncome)
+        assertEquals("alipay", qrIncome!!.appId)
+        assertEquals("income", qrIncome.type)
+        assertEquals(50.0, qrIncome.amount, 0.01)
+        assertEquals("acc_alipay", qrIncome.accountId)
+
+        // 2. Alipay arrival notification: "支付宝到账100.00元"
+        val arrival = SmartTransactionParser.parse(
+            rawText = "支付宝通知 支付宝到账100.00元",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(arrival)
+        assertEquals("income", arrival!!.type)
+        assertEquals(100.0, arrival.amount, 0.01)
+
+        // 3. Alipay transfer received notification: "李四向你转账268.50元"
+        val transferIn = SmartTransactionParser.parse(
+            rawText = "支付宝 李四向你转账268.50元",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(transferIn)
+        assertEquals("income", transferIn!!.type)
+        assertEquals(268.5, transferIn.amount, 0.01)
+
+        // 4. Alipay "你已成功收款88.00元"
+        val successRecv = SmartTransactionParser.parse(
+            rawText = "收款提醒 你已成功收款88.00元",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(successRecv)
+        assertEquals("income", successRecv!!.type)
+        assertEquals(88.0, successRecv.amount, 0.01)
+
+        // 5. Alipay outgoing transfer screen with "收款方" label and "-100.00" (MUST be EXPENSE, NOT income!)
+        val transferOutScreen = SmartTransactionParser.parse(
+            rawText = "完成 转账成功 收款方 张三 -100.00 付款方式 余额宝 2026-12-23 12:40 订单号 2026122322001488291",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(transferOutScreen)
+        assertEquals("alipay", transferOutScreen!!.appId)
+        assertEquals("expense", transferOutScreen.type)
+        assertEquals(100.0, transferOutScreen.amount, 0.01)
+
+        // 6. Alipay bill detail income screen with "+320.00" and timestamp (must extract 320.00, not 12:40 or 2026!)
+        val billDetailIn = SmartTransactionParser.parse(
+            rawText = "账单详情 李四 +320.00 交易成功 转账 2026-12-23 12:40 订单号 2026122322001488999",
+            packageName = "com.eg.android.AlipayGphone",
+            appLabel = "支付宝",
+            accounts = accounts
+        )
+        assertNotNull(billDetailIn)
+        assertEquals("income", billDetailIn!!.type)
+        assertEquals(320.0, billDetailIn.amount, 0.01)
+
+        // 7. WeChat transfer received screen: "已收钱 ¥200.00 已存入零钱"
+        val wxRecv = SmartTransactionParser.parse(
+            rawText = "微信转账 已收钱 ¥200.00 已存入零钱 2026-12-23 12:41",
+            packageName = "com.tencent.mm",
+            appLabel = "微信",
+            accounts = accounts
+        )
+        assertNotNull(wxRecv)
+        assertEquals("wechat", wxRecv!!.appId)
+        assertEquals("income", wxRecv.type)
+        assertEquals(200.0, wxRecv.amount, 0.01)
+    }
+
+    @Test
     fun parsesRealWeChatAlipayAndBankSmsWithBalanceCalibration() {
         val wx = SmartTransactionParser.parse(
             rawText = "微信支付凭证 付款给星巴克 38.00元",
@@ -75,7 +159,6 @@ class SmartTransactionParserTest {
         assertEquals("expense", bankSms.type)
         assertEquals(45.5, bankSms.amount, 0.01)
         assertEquals("acc_cmb", bankSms.accountId)
-        assertNotNull(bankSms.reportedBalance)
         assertEquals(26484.5, bankSms.reportedBalance!!, 0.01)
     }
 

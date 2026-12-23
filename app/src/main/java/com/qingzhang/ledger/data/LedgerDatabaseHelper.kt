@@ -14,7 +14,7 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
 
     companion object {
         private const val DB_NAME = "qingzhang_ledger.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -96,9 +96,29 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
             )
             """.trimIndent()
         )
+        createRawSignalsTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createRawSignalsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS raw_signals (
+                id TEXT PRIMARY KEY,
+                time TEXT NOT NULL,
+                source TEXT NOT NULL,
+                app_label TEXT NOT NULL,
+                preview TEXT NOT NULL,
+                status TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createRawSignalsTable(db)
+        }
+    }
 
     fun getAllAccounts(): List<AccountEntity> {
         val list = mutableListOf<AccountEntity>()
@@ -242,6 +262,39 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
         writableDatabase.insertWithOnConflict("capture_logs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun getRecentRawSignals(): List<RawSignalEvent> {
+        val list = mutableListOf<RawSignalEvent>()
+        readableDatabase.rawQuery("SELECT id, time, source, app_label, preview, status FROM raw_signals ORDER BY rowid DESC LIMIT 25", null).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    RawSignalEvent(
+                        id = c.getString(0),
+                        time = c.getString(1),
+                        source = c.getString(2),
+                        appLabel = c.getString(3),
+                        preview = c.getString(4),
+                        status = c.getString(5)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun insertRawSignal(ev: RawSignalEvent) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("id", ev.id)
+            put("time", ev.time)
+            put("source", ev.source)
+            put("app_label", ev.appLabel)
+            put("preview", ev.preview)
+            put("status", ev.status)
+        }
+        db.insertWithOnConflict("raw_signals", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        db.execSQL("DELETE FROM raw_signals WHERE rowid NOT IN (SELECT rowid FROM raw_signals ORDER BY rowid DESC LIMIT 30)")
+    }
+
     fun getAllCustomRules(): List<CustomRuleEntity> {
         val list = mutableListOf<CustomRuleEntity>()
         readableDatabase.rawQuery("SELECT * FROM custom_rules ORDER BY rowid DESC", null).use { c ->
@@ -304,5 +357,6 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
         db.delete("capture_logs", null, null)
         db.delete("custom_rules", null, null)
         db.delete("discovered_apps", null, null)
+        db.delete("raw_signals", null, null)
     }
 }

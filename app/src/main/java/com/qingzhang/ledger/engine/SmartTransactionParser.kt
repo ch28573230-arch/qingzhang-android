@@ -30,33 +30,57 @@ object SmartTransactionParser {
 
     // Noise/advertisement patterns that must NEVER trigger auto-bookkeeping unless strong completed-tx wording exists
     private val NOISE_REGEX = Regex(
-        "验证码|动态密码|满\\d+减\\d+|优惠券|红包雨|签到领|最高可领|抽奖|秒杀预告|直播间开播|猜你喜欢|待付款|立即支付|去付款|点击领取|免息券|限时特惠|即将到期"
+        "验证码|动态密码|满\\d+减\\d+|优惠券|红包雨|签到领|最高可领|抽奖|秒杀预告|直播间开播|猜你喜欢|待付款|立即支付|去付款|点击领取|免息券|限时特惠|即将到期|还差\\d+元"
     )
 
+    // Real Chinese completed-transaction signals across Alipay, WeChat, Banks, and all shopping apps
     private val STRONG_COMPLETED_TX_REGEX = Regex(
-        "支付成功|付款成功|扣款成功|交易成功|实付|实付款|已支付|已付款|已扣款|退款成功|退货退款|已退回|已退款|确认收货|已到账|已存入|收到转账|收款成功|收款到账|微信支付凭证|付款给|支付宝交易提醒|你有一笔|代发工资|工资入账|动账提醒|消费人民币|快捷支付|自动扣款|支取\\s*[¥￥]?\\d|转出\\s*[¥￥]?\\d|转入\\s*[¥￥]?\\d|支出\\s*[¥￥]?\\d|消费\\s*[¥￥]?\\d|收入\\s*[¥￥]?\\d|入账\\s*[+-]?[¥￥]?\\d|付款\\s*[¥￥]?\\d|支付\\s*[¥￥]?\\d|花了\\s*\\d|买了.{0,12}\\d"
+        "支付成功|支付完成|付款成功|扣款成功|交易成功|转账成功|转入成功|转出成功|充值成功|提现成功|" +
+            "成功收款|收款成功|收款到账|支付宝到账|微信收款|已收钱|已收款|已存入余额|已存入零钱|已到账|已入账|已存入|" +
+            "向你付款|向你转账|给你转账|向你转入|收到转账|收到一笔|发来红包|领取了.{0,10}红包|" +
+            "实付|实付款|已支付|已付款|已扣款|已转账|退款成功|退货退款|已退回|已退款|确认收货|" +
+            "微信支付凭证|付款给|支付宝交易提醒|支付宝收款|动账提醒|动账通知|你有一笔|消费(?:人民币|RMB)|快捷支付|自动扣款|" +
+            "(?:到账|支取|转出|转入|支出|消费|收入|入账|付款|支付|转账|扣款)(?:人民币|RMB)?\\s*[+-]?[¥￥]?\\s*\\d|花了\\s*\\d|买了.{0,12}\\d"
     )
 
     private val GENERAL_TX_SIGNAL_REGEX = Regex(
-        "支付|付款|实付|扣款|消费|下单|退款|退回|收款|到账|入账|转账|售出|卖出|确认收货|代发|收益|红包|支取|转入|转出|花了|买了"
+        "支付|付款|实付|扣款|消费|下单|退款|退回|收款|收钱|到账|入账|转账|售出|卖出|确认收货|代发|收益|红包|支取|转入|转出|支出|收入|花了|买了"
     )
 
-    private val INCOME_REGEX = Regex(
-        "退款|退回|售后退|确认收货|售出|卖出|闲置收款|收到|收款|入账|到账|转入|代发|工资|收益|返现|报销|存入|发来红包|\\+\\s*[¥￥]?\\d"
+    // Explicit unambiguous INCOME signals (checked BEFORE expense so "向你付款" / "给你转账" / "+100.00" are ALWAYS income!)
+    private val EXPLICIT_INCOME_REGEX = Regex(
+        "向你付款|向你转账|给你转账|向你转入|通过扫码向你付款|成功收款|收款成功|收款到账|支付宝到账|微信收款|" +
+            "已收钱|已收款|已存入余额|已存入零钱|收到转账|收到一笔|收到好友|你有一笔.{0,16}收入|退款成功|退货退款|已退回|已退款|退款|" +
+            "售后退|确认收货|售出|卖出|闲置收款|代发工资|工资入账|收益发放|理财收益|收到红包|发来红包|返现|报销入账|" +
+            "转入成功|入账(?:人民币|RMB)?\\s*\\+?\\s*[¥￥]?\\d|\\+\\s*[¥￥]?\\s*[0-9][0-9,]*\\.[0-9]{2}"
     )
 
-    private val EXPENSE_OVERRIDE_REGEX = Regex(
-        "向.{1,18}付款|付款给|支付成功|付款成功|扣款成功|实付|实付款|扣款|支取|转出|消费人民币|快捷支付|下单购买|拼单成功|购买团购|微信支付凭证"
+    // Explicit unambiguous EXPENSE signals (Note: excludes "向你付款"/"向你转账" via negative lookahead!)
+    private val EXPLICIT_EXPENSE_REGEX = Regex(
+        "向(?!你)[^，,。；;\\s]{1,16}(?:付款|支付|转账)|付款给|支付成功|支付完成|付款成功|扣款成功|实付|实付款|扣款|支取|" +
+            "转出|消费人民币|快捷支付|自动扣款|下单购买|拼单成功|购买团购|微信支付凭证|你有一笔.{0,16}支出|已转账|已付款|已支付|" +
+            "转账成功|(?<![0-9])-\\s*[¥￥]?\\s*[0-9][0-9,]*\\.[0-9]{2}"
     )
 
+    // Weak fallback income words (excluding UI field label "收款方"/"收款人"/"收款账户"!)
+    private val WEAK_INCOME_REGEX = Regex("收到|到账|入账|收入|工资|收益|转入|红包")
+
+    // Priority-ordered amount extractors:
+    // 1. Explicit signed currency amount (+100.00 / -36.80 / +¥200.00) — Alipay/WeChat screens love this!
+    // 2. Currency symbol amount (¥36.80 / ￥12,800.00)
+    // 3. Verb-anchored amount (到账100.00 / 支取人民币45.50 / 收款50.00 / 转账100 / 实付32.00 / 付款给张三 38.00)
+    // 4. Unit-suffixed amount (100.00元 / 50元)
+    // 5. Standalone 2-decimal currency amount (100.00) — avoids clock times 12:40 and dates 2026-12-23!
+    // 6. Plain number fallback
     private val AMOUNT_PATTERNS = listOf(
-        Regex("(?:实付|实付款|支付|付款|付款给.{0,14}|扣款|支取|转出|转入|花费|花了|退款|收到|入账|到账|款项|收款|转账|消费(?:人民币)?|你有一笔)[：:\\s为]*[+-]?[¥￥]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)"),
-        Regex("[¥￥]\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)"),
-        Regex("([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(?:元|块|RMB)", RegexOption.IGNORE_CASE),
-        Regex("([0-9]+(?:\\.[0-9]{1,2})?)")
+        Regex("(?<![0-9A-Za-z:])[+-]\\s*[¥￥]?\\s*([0-9][0-9,]{0,9}\\.[0-9]{1,2})(?![0-9])"),
+        Regex("[¥￥]\\s*([0-9][0-9,]{0,9}(?:\\.[0-9]{1,2})?)(?![0-9])"),
+        Regex("(?:实付|实付款|支付|付款|付款给.{0,14}|扣款|支取|转出|转入|花费|花了|退款|收到|入账|到账|成功收款|收款成功|收款|已收钱|款项|转账|消费|支出|收入|你有一笔)(?:人民币|RMB)?[：:\\s为]*[+-]?[¥￥]?\\s*([0-9][0-9,]{0,9}(?:\\.[0-9]{1,2})?)"),
+        Regex("(?<![0-9])([0-9][0-9,]{0,9}(?:\\.[0-9]{1,2})?)\\s*(?:元|块|RMB)", RegexOption.IGNORE_CASE),
+        Regex("(?<![0-9:./-])([0-9][0-9,]{0,7}\\.[0-9]{2})(?![0-9])"),
+        Regex("(?<![0-9:./-])([0-9]{1,7}(?:\\.[0-9]{1,2})?)(?![0-9:./-])")
     )
 
-    // Extracts post-transaction or on-screen wallet/bank balance (e.g., "余额26,493.20元", "我的零钱 ¥2,684.50", "可用余额 ¥14,200.00")
     private val BALANCE_PATTERNS = listOf(
         Regex("(?:可用余额|活期余额|账户余额|当前余额|卡内余额|余额宝|我的零钱|零钱通|零钱|总资产|余额)[：:\\s为人民币]*[¥￥]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*(?:元)?"),
         Regex("余额\\s*([0-9][0-9,]*\\.[0-9]{2})")
@@ -79,10 +103,6 @@ object SmartTransactionParser {
             pkg.contains("inputmethod", ignoreCase = true)
     }
 
-    /**
-     * Extracts a displayed account balance from a bank SMS or an opt-in wallet balance screen
-     * (e.g., WeChat 零钱页, Alipay 余额/余额宝页, Bank App 账户余额页).
-     */
     fun extractBalanceSnapshot(rawText: String): Double? {
         val text = rawText.trim()
         if (text.length < 3) return null
@@ -98,10 +118,6 @@ object SmartTransactionParser {
         return null
     }
 
-    /**
-     * Parses a real Android notification, Accessibility screen snapshot, bank SMS, or custom test sentence.
-     * Returns null if the message does not qualify as a genuine financial expense or income event.
-     */
     fun parse(
         rawText: String,
         packageName: String? = null,
@@ -118,15 +134,18 @@ object SmartTransactionParser {
 
         val hasStrongTx = STRONG_COMPLETED_TX_REGEX.containsMatchIn(text)
         val hasGeneralTx = GENERAL_TX_SIGNAL_REGEX.containsMatchIn(text)
+        val hasSignedMoney = Regex("(?<![0-9])[+-]\\s*[¥￥]?\\s*[0-9][0-9,]*\\.[0-9]{2}").containsMatchIn(text)
         if (NOISE_REGEX.containsMatchIn(text) && !hasStrongTx) return null
-        if (strictMode && !hasStrongTx && !hasGeneralTx) return null
+        if (strictMode && !hasStrongTx && !(hasGeneralTx && hasSignedMoney)) return null
 
-        // Strip trailing balance clause when extracting transaction amount so we don't confuse post-tx balance with tx amount
-        val textWithoutBalance = text.replace(
-            Regex("(?:可用余额|活期余额|账户余额|当前余额|卡内余额|余额)[：:\\s为人民币]*[¥￥]?\\s*[0-9][0-9,]*(?:\\.[0-9]{1,2})?\\s*元?"),
-            ""
-        )
-        val amount = extractAmount(textWithoutBalance) ?: extractAmount(text) ?: return null
+        // Strip timestamps, dates, order numbers, and trailing balance clause when extracting tx amount
+        val cleanedForAmount = text
+            .replace(Regex("(?:可用余额|活期余额|账户余额|当前余额|卡内余额|余额)[：:\\s为人民币]*[¥￥]?\\s*[0-9][0-9,]*(?:\\.[0-9]{1,2})?\\s*元?"), "")
+            .replace(Regex("\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2}日?"), " ")
+            .replace(Regex("\\d{1,2}:\\d{2}(?::\\d{2})?"), " ")
+            .replace(Regex("\\b\\d{9,}\\b"), " ")
+
+        val amount = extractAmount(cleanedForAmount) ?: extractAmount(text) ?: return null
         val reportedBalance = extractBalanceSnapshot(text)
 
         val resolved = resolvePlatform(
@@ -134,7 +153,7 @@ object SmartTransactionParser {
             packageName = packageName,
             appLabel = appLabel,
             autoDiscoverEnabled = autoDiscoverEnabled,
-            hasStrongTx = hasStrongTx,
+            hasStrongTx = hasStrongTx || hasSignedMoney,
             hasGeneralTx = hasGeneralTx
         ) ?: return null
 
@@ -145,14 +164,32 @@ object SmartTransactionParser {
         val reasons = mutableListOf<String>()
         reasons.add(if (resolved.isDiscovered) "⚡ 自动发现平台：${resolved.name}" else "来源App：${resolved.name}")
 
-        val isIncome = INCOME_REGEX.containsMatchIn(text) && !EXPENSE_OVERRIDE_REGEX.containsMatchIn(text)
+        // Direction classification:
+        // Strip UI labels like "收款方"/"收款人"/"收款账户" before checking income keywords!
+        val textForDir = text.replace(Regex("收款方|收款人|收款账户|收款账号|收款银行"), "")
+        val hasExplicitIncome = EXPLICIT_INCOME_REGEX.containsMatchIn(textForDir)
+        val hasExplicitExpense = EXPLICIT_EXPENSE_REGEX.containsMatchIn(textForDir)
+        val hasSignedPlus = Regex("(?<![0-9])\\+\\s*[¥￥]?\\s*[0-9][0-9,]*\\.[0-9]{2}").containsMatchIn(textForDir)
+        val hasSignedMinus = Regex("(?<![0-9])-\\s*[¥￥]?\\s*[0-9][0-9,]*\\.[0-9]{2}").containsMatchIn(textForDir)
+
+        val isIncome = when {
+            hasSignedPlus && !hasSignedMinus -> true
+            hasSignedMinus && !hasSignedPlus -> false
+            hasExplicitIncome && !hasExplicitExpense -> true
+            hasExplicitExpense && !hasExplicitIncome -> false
+            // If both matched (e.g., "支付宝退款成功，已退回支付宝，原支付成功订单"), check income priority phrases
+            Regex("向你付款|向你转账|给你转账|成功收款|收款成功|收款到账|支付宝到账|已收钱|已存入余额|已存入零钱|退款成功|已退回|已退款|确认收货|代发工资").containsMatchIn(textForDir) -> true
+            hasExplicitExpense -> false
+            WEAK_INCOME_REGEX.containsMatchIn(textForDir) -> true
+            else -> false
+        }
         val type = if (isIncome) "income" else "expense"
         reasons.add(if (isIncome) "方向：收入" else "方向：支出")
 
         val account = resolveAccount(text, resolved.id, accounts)
         reasons.add("账户：${account?.name ?: "默认账户"}")
 
-        val (categoryId, catReason) = resolveCategory(text, type, resolved, customRules)
+        val (categoryId, catReason) = resolveCategory(textForDir, type, resolved, customRules)
         reasons.add(catReason)
         if (reportedBalance != null) {
             reasons.add("同步实时余额 ¥${String.format("%.2f", reportedBalance)}")
@@ -183,17 +220,17 @@ object SmartTransactionParser {
     }
 
     private fun extractAmount(text: String): Double? {
-        for (pattern in AMOUNT_PATTERNS) {
+        for ((patternIdx, pattern) in AMOUNT_PATTERNS.withIndex()) {
             val matches = pattern.findAll(text)
             for (m in matches) {
                 val numStr = m.groupValues.getOrNull(1)?.replace(",", "") ?: continue
                 val value = numStr.toDoubleOrNull() ?: continue
                 if (value <= 0.0 || value >= 10_000_000.0) continue
                 val idx = m.range.first
-                val prefix = text.substring(maxOf(0, idx - 4), idx)
-                if (Regex("尾号|卡号|后四位|验证码|单号|订单号").containsMatchIn(prefix)) continue
+                val prefix = text.substring(maxOf(0, idx - 5), idx)
+                if (Regex("尾号|卡号|后四位|验证码|单号|订单号|流水号").containsMatchIn(prefix)) continue
                 val suffix = text.substring(minOf(text.length, m.range.last + 1), minOf(text.length, m.range.last + 3))
-                if (pattern == AMOUNT_PATTERNS.last() && Regex("^(年|月|日|杯|件|个|折|分钟|小时|%)").containsMatchIn(suffix)) continue
+                if (patternIdx >= 4 && Regex("^(年|月|日|杯|件|个|折|分钟|小时|%|条)").containsMatchIn(suffix)) continue
                 return (value * 100.0).roundToInt() / 100.0
             }
         }
@@ -285,6 +322,7 @@ object SmartTransactionParser {
             Regex("拼多多|多多买菜|百亿补贴|拼单").containsMatchIn(text) -> "pdd"
             Regex("淘宝|天猫|聚划算").containsMatchIn(text) -> "taobao"
             Regex("招商银行|工商银行|建设银行|农业银行|中国银行|交通银行|平安银行|广发银行|中信银行|浦发银行|兴业银行|民生银行|邮储银行|代发工资").containsMatchIn(text)
+                && !Regex("支付宝|微信").containsMatchIn(text)
                 && !Regex("^[【\\[]").containsMatchIn(text.replace(Regex("^[【\\[]([^】\\]]*银行[^】\\]]*)[】\\]]"), "")) -> "bank"
             else -> null
         }
@@ -330,8 +368,8 @@ object SmartTransactionParser {
                 Triple("salary", Regex("工资|薪资|薪水|代发|月薪"), "工资/代发"),
                 Triple("side", Regex("闲鱼|售出|卖出|确认收货|二手|私单|稿费|兼职"), "闲置/副业"),
                 Triple("refund", Regex("退款|退货|售后|退回"), "退款/售后"),
-                Triple("invest", Regex("收益|余额宝|零钱通|利息|分红|理财"), "理财收益"),
-                Triple("redpacket", Regex("红包|转账|好友|收款|AA|转入"), "红包/转账"),
+                Triple("invest", Regex("收益|余额宝收益|零钱通收益|利息|分红|理财"), "理财收益"),
+                Triple("redpacket", Regex("红包|转账|好友|收款|收钱|向你付款|到账|AA|转入"), "收款/转账"),
                 Triple("bonus", Regex("奖金|补贴|报销|返现|绩效"), "奖金/补贴")
             )
             for ((catId, re, label) in rules) {
@@ -350,7 +388,7 @@ object SmartTransactionParser {
                 Triple("bills", Regex("电费|水费|燃气|话费|中国移动|联通|电信|宽带|房租|物业|代扣"), "水电/话费"),
                 Triple("entertainment", Regex("电影|影城|游戏|会员|视频|音乐|KTV|健身|门票|旅游|直播打赏"), "娱乐/团购"),
                 Triple("study", Regex("书|课程|专栏|培训|打印|文具|办公"), "学习/办公"),
-                Triple("social", Regex("发红包|礼金|送礼|请客"), "人情社交"),
+                Triple("social", Regex("发红包|礼金|送礼|请客|转账"), "转账/社交"),
                 Triple("shopping", Regex("鼠标|耳机|手机|数据线|手机壳|卫衣|运动裤|外套|鞋|跑步鞋|衣服|服饰|牙刷|数码|家电|礼盒|袜子|美妆|护肤|得物|淘宝|京东|拼多多|抖音商城|闲鱼|小红书|唯品会|百亿补贴"), "网购/商品")
             )
             for ((catId, re, label) in rules) {
@@ -366,8 +404,9 @@ object SmartTransactionParser {
     private fun extractMerchant(text: String, appName: String, catName: String): String {
         val quoted = Regex("[「《\"']([^」》\"']{2,22})[」》\"']").find(text)?.groupValues?.getOrNull(1)
         if (!quoted.isNullOrBlank()) return quoted.trim()
-        val field = Regex("(?:商家|商品|订单|付款给)[：:\\s]*([^，,。；;（(\\s]{2,22})").find(text)?.groupValues?.getOrNull(1)
-            ?: Regex("向\\s*([^\\s，,。；;（(]{2,18})(?:付款|支付|转账)").find(text)?.groupValues?.getOrNull(1)
+        val field = Regex("(?:商家|商品|订单|收款方|付款方|付款给)[：:\\s]*([^，,。；;（(\\s]{2,22})").find(text)?.groupValues?.getOrNull(1)
+            ?: Regex("向(?!你)\\s*([^\\s，,。；;（(]{2,18})(?:付款|支付|转账)").find(text)?.groupValues?.getOrNull(1)
+            ?: Regex("([^\\s，,。；;（(【\\[]{2,10})(?:向你付款|向你转账|给你转账)").find(text)?.groupValues?.getOrNull(1)
         if (!field.isNullOrBlank()) return field.trim()
         return "$appName$catName"
     }
