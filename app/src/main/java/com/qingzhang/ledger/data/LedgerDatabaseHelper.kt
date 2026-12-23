@@ -14,7 +14,7 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
 
     companion object {
         private const val DB_NAME = "qingzhang_ledger.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -97,6 +97,7 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
             """.trimIndent()
         )
         createRawSignalsTable(db)
+        createDedupTable(db)
     }
 
     private fun createRawSignalsTable(db: SQLiteDatabase) {
@@ -114,9 +115,24 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
         )
     }
 
+    private fun createDedupTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS dedup_records (
+                fingerprint TEXT PRIMARY KEY,
+                tx_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createRawSignalsTable(db)
+        }
+        if (oldVersion < 3) {
+            createDedupTable(db)
         }
     }
 
@@ -350,6 +366,31 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
         writableDatabase.insertWithOnConflict("discovered_apps", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun hasDedupFingerprint(fingerprint: String, maxAgeMs: Long? = null): Boolean {
+        val now = System.currentTimeMillis()
+        readableDatabase.rawQuery(
+            "SELECT created_at FROM dedup_records WHERE fingerprint = ? LIMIT 1",
+            arrayOf(fingerprint)
+        ).use { c ->
+            if (!c.moveToFirst()) return false
+            if (maxAgeMs == null) return true
+            val ts = c.getLong(0)
+            return (now - ts) <= maxAgeMs
+        }
+    }
+
+    fun insertDedupFingerprint(fingerprint: String, txId: String) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("fingerprint", fingerprint)
+            put("tx_id", txId)
+            put("created_at", System.currentTimeMillis())
+        }
+        db.insertWithOnConflict("dedup_records", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        // Keep dedup table tidy (latest 500 entries)
+        db.execSQL("DELETE FROM dedup_records WHERE rowid NOT IN (SELECT rowid FROM dedup_records ORDER BY rowid DESC LIMIT 500)")
+    }
+
     fun clearAllTables() {
         val db = writableDatabase
         db.delete("accounts", null, null)
@@ -358,5 +399,6 @@ class LedgerDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME
         db.delete("custom_rules", null, null)
         db.delete("discovered_apps", null, null)
         db.delete("raw_signals", null, null)
+        db.delete("dedup_records", null, null)
     }
 }

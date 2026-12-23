@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.qingzhang.ledger.MainActivity
+import com.qingzhang.ledger.engine.BalanceScanResult
 import com.qingzhang.ledger.engine.SmartTransactionParser
 import com.qingzhang.ledger.model.AccountEntity
 import com.qingzhang.ledger.model.AppCatalog
@@ -34,7 +35,7 @@ data class RawSignalEvent(
     val source: String, // "通知" | "无障碍" | "短信"
     val appLabel: String,
     val preview: String,
-    val status: String // "已自动入账" | "已同步余额" | "已过滤/未匹配"
+    val status: String // "已自动入账" | "已同步余额" | "已去重跳过" | "已合并防重" | "已过滤/非收支"
 )
 
 data class PendingBalanceSync(
@@ -91,14 +92,19 @@ class LedgerRepository(private val appContext: Context) {
         private const val KEY_AUTO_DISCOVER = "auto_discover_enabled"
         private const val KEY_ENABLED_PREFIX = "app_enabled_"
         const val CHANNEL_ID = "qingzhang_auto_capture"
-        private const val DEDUP_WINDOW_MS = 20_000L
-        private const val BALANCE_SYNC_WINDOW_MS = 60_000L
+
+        // 4-Layer Deduplication Windows
+        private const val EXACT_SIGNAL_DEDUP_MS = 30 * 60_000L // 30 min exact notification/text dedup
+        private const val CROSS_APP_MERGE_MS = 120_000L        // 2 min cross-app (e.g. Meituan + WeChat) merge
+        private const val A11Y_REPEAT_GUARD_MS = 3 * 60_000L   // 3 min guard against lingering/revisiting completion screen
+        private const val BALANCE_SYNC_WINDOW_MS = 90_000L     // 90s window for bank/wallet app login + balance page
     }
 
     private val db = LedgerDatabaseHelper(appContext)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
     private var pendingSync: PendingBalanceSync? = null
+    private var lastMaskedHintAtMs = 0L
     @Volatile private var notifBound = false
     @Volatile private var a11yBound = false
 
@@ -230,11 +236,6 @@ class LedgerRepository(private val appContext: Context) {
         )
     }
 
-    /**
-     * Opt-in user-triggered balance sync window: when the user taps "跳转同步余额" on WeChat/Alipay/Bank,
-     * Ledger listens for 60 seconds via AccessibilityService so when the user views their balance page,
-     * the displayed balance is synced locally on-device with zero passwords or cloud upload.
-     */
     fun armBalanceSync(accountId: String, targetPackages: List<String>) = synchronized(lock) {
         val acc = db.getAllAccounts().find { it.id == accountId } ?: return
         pendingSync = PendingBalanceSync(
@@ -243,6 +244,7 @@ class LedgerRepository(private val appContext: Context) {
             targetPackages = targetPackages,
             expiresAtMs = System.currentTimeMillis() + BALANCE_SYNC_WINDOW_MS
         )
+        lastMaskedHintAtMs = 0L
         refreshStateLocked()
     }
 
@@ -257,6 +259,7 @@ class LedgerRepository(private val appContext: Context) {
             pendingSync = null
             return false
         }
+        // Match target packages, OR if targetPackages is empty (regional/custom bank), allow any non-ignored app
         p.targetPackages.isEmpty() || packageName in p.targetPackages
     }
 
@@ -269,23 +272,45 @@ class LedgerRepository(private val appContext: Context) {
         }
         if (p.targetPackages.isNotEmpty() && packageName !in p.targetPackages) return false
 
-        val detectedBal = SmartTransactionParser.extractBalanceSnapshot(rawText) ?: return false
-        val acc = db.getAllAccounts().find { it.id == p.accountId } ?: return false
-        val signedBal = if (acc.isCredit && detectedBal > 0) -detectedBal else detectedBal
-        val updated = acc.copy(
-            balance = round2(signedBal),
-            subLabel = "已本机同步余额 · ${todayStr().substring(5)} ${nowTimeStr()}",
-            autoLinked = true
-        )
-        db.upsertAccount(updated)
-        pendingSync = null
-        pushRawSignalLocked("无障碍", appLabel ?: updated.name, "同步余额 ¥${String.format(Locale.CHINA, "%.2f", updated.balance)}", "已同步余额")
-        refreshStateLocked()
-        postSimpleNotification(
-            title = "Ledger 已同步「${updated.name}」余额",
-            body = "当前账户余额 ¥${String.format(Locale.CHINA, "%.2f", updated.balance)} · 总余额 ¥${String.format(Locale.CHINA, "%.2f", _uiState.value.totalBalance)}"
-        )
-        true
+        when (val result = SmartTransactionParser.extractBalanceResult(rawText)) {
+            is BalanceScanResult.Found -> {
+                val acc = db.getAllAccounts().find { it.id == p.accountId } ?: return false
+                val signedBal = if (acc.isCredit && result.amount > 0) -result.amount else result.amount
+                val updated = acc.copy(
+                    balance = round2(signedBal),
+                    subLabel = "已同步(${result.label}) · ${todayStr().substring(5)} ${nowTimeStr()}",
+                    autoLinked = true
+                )
+                db.upsertAccount(updated)
+                pendingSync = null
+                pushRawSignalLocked(
+                    "无障碍",
+                    appLabel ?: updated.name,
+                    "同步${result.label} ¥${String.format(Locale.CHINA, "%.2f", updated.balance)}",
+                    "已同步余额"
+                )
+                refreshStateLocked()
+                postSimpleNotification(
+                    title = "Ledger 已同步「${updated.name}」余额",
+                    body = "当前账户余额 ¥${String.format(Locale.CHINA, "%.2f", updated.balance)} · 总余额 ¥${String.format(Locale.CHINA, "%.2f", _uiState.value.totalBalance)}"
+                )
+                true
+            }
+            is BalanceScanResult.Masked -> {
+                val now = System.currentTimeMillis()
+                if (now - lastMaskedHintAtMs > 15_000L) {
+                    lastMaskedHintAtMs = now
+                    pushRawSignalLocked("无障碍", appLabel ?: p.accountName, "检测到余额处于 **** 隐藏状态", "请点小眼睛显示")
+                    refreshStateLocked()
+                    postSimpleNotification(
+                        title = "Ledger 提示：余额处于隐藏状态 (****)",
+                        body = "请在「${p.accountName}」页面点击小眼睛图标显示真实余额，Ledger 将自动完成同步"
+                    )
+                }
+                false
+            }
+            is BalanceScanResult.NotFound -> false
+        }
     }
 
     fun dismissBanner() {
@@ -446,19 +471,36 @@ class LedgerRepository(private val appContext: Context) {
         refreshStateLocked()
     }
 
+    /**
+     * 4-Layer Persistent Anti-Duplicate Ingestion Engine:
+     * Layer 1: Permanent order-ID lock (`order:<id>`) in SQLite.
+     * Layer 2: 30-min exact notification/text fingerprint lock (`exact:<key>`).
+     * Layer 3: 3-min Accessibility screen-repeat guard (`a11y:<appId>:<type>:<amount>`).
+     * Layer 4: 2-min cross-app smart merge (merges Meituan + WeChat or Taobao + Alipay into 1 record!).
+     */
     fun ingestAutoCapturedText(
         rawText: String,
         packageName: String? = null,
         appLabel: String? = null,
         sourceTag: String = "auto_notif",
         strictMode: Boolean = true,
-        showSystemNotification: Boolean = true
+        showSystemNotification: Boolean = true,
+        externalDedupKey: String? = null,
+        skipDedupForManualTest: Boolean = false
     ): AutoBannerInfo? = synchronized(lock) {
         val sourceLabel = when (sourceTag) {
             "auto_a11y" -> "无障碍"
             "auto_sms" -> "短信"
             else -> "通知"
         }
+
+        // Layer 2a: Fast external notification key check (e.g. Android SBN update re-posts)
+        if (!skipDedupForManualTest && !externalDedupKey.isNullOrBlank()) {
+            if (db.hasDedupFingerprint(externalDedupKey, EXACT_SIGNAL_DEDUP_MS)) {
+                return null
+            }
+        }
+
         val accounts = db.getAllAccounts()
         val rules = db.getAllCustomRules()
         val enabledMap = loadEnabledAppsMap()
@@ -502,53 +544,87 @@ class LedgerRepository(private val appContext: Context) {
             }
         }
 
-        // Cross-App 20-Second Deduplication & Enrichment
-        val now = System.currentTimeMillis()
-        val recentSame = db.getAllTransactions().firstOrNull { tx ->
-            tx.type == parsed.type &&
-                abs(tx.amount - parsed.amount) < 0.005 &&
-                abs(now - tx.createdAt) <= DEDUP_WINDOW_MS &&
-                tx.source.startsWith("auto")
-        }
+        // Layer 1: Permanent Order/Trade ID lock (never record the same order ID twice EVER!)
+        val orderKey = parsed.orderId?.let { "order:$it" }
+        val exactTextKey = "text:${parsed.appId}:${parsed.type}:${String.format(Locale.US, "%.2f", parsed.amount)}:${parsed.rawText.replace(Regex("\\d{1,2}:\\d{2}"), "").hashCode()}"
+        val a11yLatchKey = "a11y:${parsed.appId}:${parsed.type}:${String.format(Locale.US, "%.2f", parsed.amount)}:${parsed.merchant}"
 
-        if (recentSame != null) {
-            val prevIsGeneric = AppCatalog.getBuiltinPlatform(recentSame.appId)?.isGenericWallet == true
-            val newIsGeneric = parsed.isGenericWallet
-            if (prevIsGeneric && !newIsGeneric) {
-                val upgraded = recentSame.copy(
-                    appId = parsed.appId,
-                    appName = parsed.appName,
-                    appBgHex = parsed.appBgHex,
-                    appFgHex = parsed.appFgHex,
-                    categoryId = parsed.categoryId,
-                    merchant = parsed.merchant,
-                    note = "${recentSame.note} | 合并自${parsed.appName}"
-                )
-                db.upsertTransaction(upgraded)
-                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已合并防重")
+        if (!skipDedupForManualTest) {
+            if (orderKey != null && db.hasDedupFingerprint(orderKey, maxAgeMs = null)) {
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "同订单号已去重")
                 refreshStateLocked()
                 return null
             }
-            if (!prevIsGeneric && newIsGeneric && recentSame.accountId != parsed.accountId) {
-                applyBalanceDeltaLocked(recentSame.type, recentSame.amount, recentSame.accountId, null, -1.0)
-                val enriched = recentSame.copy(accountId = parsed.accountId)
-                db.upsertTransaction(enriched)
-                if (parsed.reportedBalance != null) {
-                    db.getAllAccounts().find { it.id == parsed.accountId }?.let {
-                        db.upsertAccount(it.copy(balance = round2(parsed.reportedBalance)))
-                    }
-                } else {
-                    applyBalanceDeltaLocked(enriched.type, enriched.amount, enriched.accountId, null, 1.0)
+            if (db.hasDedupFingerprint(exactTextKey, EXACT_SIGNAL_DEDUP_MS)) {
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "重复推送已去重")
+                refreshStateLocked()
+                return null
+            }
+            if (sourceTag == "auto_a11y" && db.hasDedupFingerprint(a11yLatchKey, A11Y_REPEAT_GUARD_MS)) {
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "同页面已防重跳过")
+                refreshStateLocked()
+                return null
+            }
+
+            // Layer 4: 2-Minute Cross-App Smart Merge (e.g. Meituan + WeChat, or Bank SMS + Alipay)
+            val now = System.currentTimeMillis()
+            val recentSame = db.getAllTransactions().firstOrNull { tx ->
+                tx.type == parsed.type &&
+                    abs(tx.amount - parsed.amount) < 0.005 &&
+                    abs(now - tx.createdAt) <= CROSS_APP_MERGE_MS &&
+                    tx.source.startsWith("auto")
+            }
+
+            if (recentSame != null) {
+                val prevIsGeneric = AppCatalog.getBuiltinPlatform(recentSame.appId)?.isGenericWallet == true
+                val newIsGeneric = parsed.isGenericWallet
+                if (prevIsGeneric && !newIsGeneric) {
+                    val upgraded = recentSame.copy(
+                        appId = parsed.appId,
+                        appName = parsed.appName,
+                        appBgHex = parsed.appBgHex,
+                        appFgHex = parsed.appFgHex,
+                        categoryId = parsed.categoryId,
+                        merchant = parsed.merchant,
+                        note = "${recentSame.note} | 合并自${parsed.appName}"
+                    )
+                    db.upsertTransaction(upgraded)
+                    orderKey?.let { db.insertDedupFingerprint(it, upgraded.id) }
+                    externalDedupKey?.let { db.insertDedupFingerprint(it, upgraded.id) }
+                    db.insertDedupFingerprint(exactTextKey, upgraded.id)
+                    pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已合并防重")
+                    refreshStateLocked()
+                    return null
                 }
-                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已补充扣款账户")
+                if (!prevIsGeneric && newIsGeneric && recentSame.accountId != parsed.accountId) {
+                    applyBalanceDeltaLocked(recentSame.type, recentSame.amount, recentSame.accountId, null, -1.0)
+                    val enriched = recentSame.copy(accountId = parsed.accountId)
+                    db.upsertTransaction(enriched)
+                    if (parsed.reportedBalance != null) {
+                        db.getAllAccounts().find { it.id == parsed.accountId }?.let {
+                            db.upsertAccount(it.copy(balance = round2(parsed.reportedBalance)))
+                        }
+                    } else {
+                        applyBalanceDeltaLocked(enriched.type, enriched.amount, enriched.accountId, null, 1.0)
+                    }
+                    orderKey?.let { db.insertDedupFingerprint(it, enriched.id) }
+                    externalDedupKey?.let { db.insertDedupFingerprint(it, enriched.id) }
+                    db.insertDedupFingerprint(exactTextKey, enriched.id)
+                    pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "已补充扣款账户")
+                    refreshStateLocked()
+                    return null
+                }
+                // Same order detected by second channel (e.g. Notification + Accessibility) -> skip duplicate!
+                orderKey?.let { db.insertDedupFingerprint(it, recentSame.id) }
+                externalDedupKey?.let { db.insertDedupFingerprint(it, recentSame.id) }
+                db.insertDedupFingerprint(exactTextKey, recentSame.id)
+                pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "2分钟内已去重跳过")
                 refreshStateLocked()
                 return null
             }
-            pushRawSignalLocked(sourceLabel, parsed.appName, rawText, "20秒内已防重跳过")
-            refreshStateLocked()
-            return null
         }
 
+        val now = System.currentTimeMillis()
         val timeNow = nowTimeStr()
         val tx = TransactionEntity(
             id = "tx_${UUID.randomUUID().toString().take(12)}",
@@ -570,7 +646,12 @@ class LedgerRepository(private val appContext: Context) {
         )
         db.upsertTransaction(tx)
 
-        // If bank SMS/notification reported an exact post-transaction balance, calibrate directly; otherwise apply delta!
+        // Record all dedup fingerprints in SQLite so this order can never be recorded a second time
+        orderKey?.let { db.insertDedupFingerprint(it, tx.id) }
+        externalDedupKey?.let { db.insertDedupFingerprint(it, tx.id) }
+        db.insertDedupFingerprint(exactTextKey, tx.id)
+        if (sourceTag == "auto_a11y") db.insertDedupFingerprint(a11yLatchKey, tx.id)
+
         if (parsed.reportedBalance != null) {
             db.getAllAccounts().find { it.id == tx.accountId }?.let { acc ->
                 val signed = if (acc.isCredit && parsed.reportedBalance > 0) -parsed.reportedBalance else parsed.reportedBalance

@@ -27,12 +27,20 @@ object PermissionHelper {
         "wechat" to listOf("com.tencent.mm"),
         "alipay" to listOf("com.eg.android.AlipayGphone"),
         "cmb" to listOf("cmb.pb", "com.cmbchina.ccd.pluto.cmbActivity"),
-        "icbc" to listOf("com.icbc"),
-        "ccb" to listOf("com.chinamworld.main"),
+        "icbc" to listOf("com.icbc", "com.icbc.im"),
+        "ccb" to listOf("com.chinamworld.main", "com.ccb.longzhifu"),
         "abc" to listOf("com.android.bankabc"),
         "boc" to listOf("com.chinamworld.bocmbci"),
         "bocom" to listOf("com.bankcomm.Bankcomm"),
-        "pingan" to listOf("com.pingan.paces.ccms")
+        "pingan" to listOf("com.pingan.paces.ccms"),
+        "psbc" to listOf("com.yitong.mbank.psbc"),
+        "cgb" to listOf("com.cgbchina.xpt"),
+        "citic" to listOf("com.ecitic.bank.mobile"),
+        "spdb" to listOf("cn.com.spdb.mobilebank.per"),
+        "cib" to listOf("com.cib.cibmb"),
+        "cmbc" to listOf("cn.com.cmbc.newmbank"),
+        "ceb" to listOf("com.cebbank.mobile.cemb"),
+        "unionpay" to listOf("com.unionpay")
     )
 
     fun packagesForChannel(channel: String): List<String> = CHANNEL_PACKAGES[channel].orEmpty()

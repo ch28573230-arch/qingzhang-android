@@ -2,10 +2,10 @@
 
 一款专为 Android 手机打造的本地隐私记账应用（Kotlin + Jetpack Compose + SQLite），支持全账户总余额实时统计、微信/支付宝/银行跳转本机余额同步，并自动识别 **13 大核心平台 + 泛化自动发现新 App** 的收支记录与消费/收入类型。
 
-## 立即下载最新版本（v1.2.0 · 修复支付宝收款/转账识别与无障碍抓屏）
+## 立即下载最新版本（v1.3.0 · 4层防重 + 微信转账全场景 + 全银行余额同步修复）
 
-- **直接点击下载 APK（Android 8.0+，可直接覆盖升级）**：[Ledger-v1.2.0-release.apk (11 MB)](https://github.com/ch28573230-arch/qingzhang-android/raw/main/dist/Ledger-v1.2.0-release.apk)
-- **版本发布页**：[v1.2.0 Release](https://github.com/ch28573230-arch/qingzhang-android/releases/tag/v1.2.0)
+- **直接点击下载 APK（Android 8.0+，可直接覆盖升级）**：[Ledger-v1.3.0-release.apk (11 MB)](https://github.com/ch28573230-arch/qingzhang-android/raw/main/dist/Ledger-v1.3.0-release.apk)
+- **版本发布页**：[v1.3.0 Release](https://github.com/ch28573230-arch/qingzhang-android/releases/tag/v1.3.0)
 
 ## 核心功能
 

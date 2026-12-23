@@ -9,9 +9,10 @@ import com.qingzhang.ledger.QingZhangApp
 import com.qingzhang.ledger.engine.SmartTransactionParser
 
 /**
- * Upgraded real Android NotificationListenerService:
- * - Tracks live bound status via onListenerConnected / onListenerDisconnected + auto requestRebind().
- * - Reads EXTRA_TITLE, EXTRA_TEXT, EXTRA_BIG_TEXT, EXTRA_SUB_TEXT, EXTRA_TEXT_LINES, AND notification.tickerText.
+ * Upgraded Android NotificationListenerService (v1.3.0):
+ * - Passes stable SBN dedup key (pkg + postTime + content hash) so Android notification re-posts never duplicate orders.
+ * - Reads EXTRA_TITLE, EXTRA_TEXT, EXTRA_BIG_TEXT, EXTRA_SUB_TEXT, EXTRA_TEXT_LINES, and notification.tickerText.
+ * - Tracks live bound status and calls requestRebind() on disconnect.
  */
 class TransactionNotificationListenerService : NotificationListenerService() {
 
@@ -65,7 +66,6 @@ class TransactionNotificationListenerService : NotificationListenerService() {
             listOf(combined)
         }
 
-        // Skip empty group-summary placeholders like "2条新消息"
         val isSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         if (isSummary && lines.isEmpty() && candidates.all { Regex("^.{0,12}\\d+条新?消息$").matches(it.trim()) }) {
             return
@@ -74,6 +74,7 @@ class TransactionNotificationListenerService : NotificationListenerService() {
         val appLabel = resolveAppLabel(pkg)
         for (combined in candidates) {
             if (combined.length < 4) continue
+            val dedupKey = "sbn:$pkg:${sbn.postTime / 60_000L}:${combined.trim().hashCode()}"
             try {
                 repo.ingestAutoCapturedText(
                     rawText = combined,
@@ -81,7 +82,8 @@ class TransactionNotificationListenerService : NotificationListenerService() {
                     appLabel = appLabel,
                     sourceTag = "auto_notif",
                     strictMode = true,
-                    showSystemNotification = true
+                    showSystemNotification = true,
+                    externalDedupKey = dedupKey
                 )
             } catch (_: Exception) {
             }

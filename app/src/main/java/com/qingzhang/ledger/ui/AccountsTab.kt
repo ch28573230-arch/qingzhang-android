@@ -56,7 +56,7 @@ fun AccountsTab(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text("⚡ 正在等待同步「${pending.accountName}」余额", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text("打开对应 App 的零钱/余额/账户页，本机将自动读取显示余额（60秒内有效）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("打开对应 App 的零钱/余额/账户页（如显示 **** 请点开小眼睛），90秒内本机自动同步", fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         TextButton(onClick = onCancelBalanceSync) { Text("取消", fontSize = 12.sp) }
                     }

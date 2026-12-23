@@ -247,10 +247,11 @@ private fun LedgerRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                             appLabel = sc.appLabel,
                             sourceTag = "auto_notif",
                             strictMode = false,
-                            showSystemNotification = true
+                            showSystemNotification = true,
+                            skipDedupForManualTest = true
                         )
                         if (res == null) {
-                            scope.launch { snackbarHostState.showSnackbar("已跳过（该平台开关已关闭或 20 秒内已自动防重合并）") }
+                            scope.launch { snackbarHostState.showSnackbar("已跳过（该平台开关已关闭）") }
                         }
                     },
                     onRunCustomParse = { text ->
@@ -260,7 +261,8 @@ private fun LedgerRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                             appLabel = null,
                             sourceTag = "auto_notif",
                             strictMode = false,
-                            showSystemNotification = true
+                            showSystemNotification = true,
+                            skipDedupForManualTest = true
                         )
                         if (res == null) {
                             scope.launch { snackbarHostState.showSnackbar("未能从这句话中识别出有效金额或消费平台") }
@@ -292,8 +294,8 @@ private fun LedgerRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                             val launched = PermissionHelper.launchTargetChannelApp(context, acc.channel)
                             scope.launch {
                                 snackbarHostState.showSnackbar(
-                                    if (launched) "已跳转至「${acc.name}」，打开余额页将自动同步（60秒内有效）"
-                                    else "手机上未检测到对应 App，可点击账户卡片手动校准余额"
+                                    if (launched) "已跳转至「${acc.name}」，打开余额页（显示真实数字）将自动同步，90秒内有效"
+                                    else "手机上未检测到对应 App，可手动打开银行 App 余额页自动读取或点击账户卡片校准"
                                 )
                             }
                         }
