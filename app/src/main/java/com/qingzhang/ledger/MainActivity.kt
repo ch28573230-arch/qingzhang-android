@@ -294,7 +294,7 @@ private fun LedgerRootApp(repo: com.qingzhang.ledger.data.LedgerRepository) {
                             val launched = PermissionHelper.launchTargetChannelApp(context, acc.channel)
                             scope.launch {
                                 snackbarHostState.showSnackbar(
-                                    if (launched) "已跳转至「${acc.name}」，打开余额页（显示真实数字）将自动同步，90秒内有效"
+                                    if (launched) "已跳转至「${acc.name}」，进入服务/钱包/余额页（显示真实数字）将自动同步，120秒内有效"
                                     else "手机上未检测到对应 App，可手动打开银行 App 余额页自动读取或点击账户卡片校准"
                                 )
                             }

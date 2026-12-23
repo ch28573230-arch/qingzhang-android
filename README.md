@@ -2,21 +2,21 @@
 
 一款专为 Android 手机打造的本地隐私记账应用（Kotlin + Jetpack Compose + SQLite），支持全账户总余额实时统计、微信/支付宝/银行跳转本机余额同步，并自动识别 **13 大核心平台 + 泛化自动发现新 App** 的收支记录与消费/收入类型。
 
-## 立即下载最新版本（v1.3.0 · 4层防重 + 微信转账全场景 + 全银行余额同步修复）
+## 立即下载最新版本（v1.4.0 · 微信转账/零钱余额同步深度修复 + 支付宝首页消息盒子防误抓 + 微信诊断日志）
 
-- **直接点击下载 APK（Android 8.0+，可直接覆盖升级）**：[Ledger-v1.3.0-release.apk (11 MB)](https://github.com/ch28573230-arch/qingzhang-android/raw/main/dist/Ledger-v1.3.0-release.apk)
-- **版本发布页**：[v1.3.0 Release](https://github.com/ch28573230-arch/qingzhang-android/releases/tag/v1.3.0)
+- **直接点击下载 APK（Android 8.0+，可直接覆盖升级）**：[Ledger-v1.4.0-release.apk (11 MB)](https://github.com/ch28573230-arch/qingzhang-android/raw/main/dist/Ledger-v1.4.0-release.apk)
+- **版本发布页**：[v1.4.0 Release](https://github.com/ch28573230-arch/qingzhang-android/releases/tag/v1.4.0)
 
 ## 核心功能
 
 - **13 大内置平台精准识别**：美团、京东、拼多多、淘宝、淘宝闪购、抖音、抖音商城、闲鱼、盒马、Sam's Club 山姆会员店、微信、支付宝、各大商业银行。
 - **全平台泛化自动发现**：开启「全平台泛化自动识别」后，任何其他购物/外卖/出行/银行 App（如得物、小红书、饿了么、唯品会、12306 等）产生符合收支特征的通知或支付成功页，都会自动发现 App 名称、识别金额与类型并入账。
 - **本机余额联动同步（无密码、纯离线）**：
-  - 点击微信/支付宝/银行卡账户的 **「跳转同步余额」**，直接打开对应 App，查看零钱/余额/银行卡余额页即可在 60 秒内本机离线读取并更新总余额；
+  - 点击微信/支付宝/银行卡账户的 **「同步余额」**，直接打开对应 App，进入微信「服务/钱包/我的零钱」、支付宝余额/余额宝或银行卡余额页，120 秒内本机离线读取并更新总余额（隐藏为 `****` 时点开小眼睛即可自动同步）；
   - 银行动账短信中包含“余额 XX 元”时自动校准银行卡真实余额。
-- **三通道监听 + 20 秒跨 App 自动去重 + 实时监听诊断**：
+- **三通道监听 + 4 层持久化防重 + 实时监听诊断**：
   - `NotificationListenerService`（支持单条及微信/支付宝多条折叠通知 `EXTRA_TEXT_LINES`）
-  - `AccessibilityService`（同时读取 `text` 与 `contentDescription`，精准适配微信/支付宝/淘宝/抖音等界面）
+  - `AccessibilityService`（优先采集前台顶层窗口与可见节点，支持微信转出「待XXX确认收款」、转入「已收钱/你已收款」、微信零钱同步并屏蔽支付宝首页「消息盒子」误抓）
   - `BankSmsReceiver`（银行动账短信识别与余额自动校准）
 - **微信 / 支付宝账单 CSV 导入导出**：兼容 UTF-8 与 GB18030/GBK。
 

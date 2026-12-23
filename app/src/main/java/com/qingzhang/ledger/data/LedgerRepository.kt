@@ -97,7 +97,7 @@ class LedgerRepository(private val appContext: Context) {
         private const val EXACT_SIGNAL_DEDUP_MS = 30 * 60_000L // 30 min exact notification/text dedup
         private const val CROSS_APP_MERGE_MS = 120_000L        // 2 min cross-app (e.g. Meituan + WeChat) merge
         private const val A11Y_REPEAT_GUARD_MS = 3 * 60_000L   // 3 min guard against lingering/revisiting completion screen
-        private const val BALANCE_SYNC_WINDOW_MS = 90_000L     // 90s window for bank/wallet app login + balance page
+        private const val BALANCE_SYNC_WINDOW_MS = 120_000L    // 120s window for bank/wallet app login + balance page
     }
 
     private val db = LedgerDatabaseHelper(appContext)
@@ -234,6 +234,11 @@ class LedgerRepository(private val appContext: Context) {
                 status = status
             )
         )
+    }
+
+    fun recordDiagnosticSignal(source: String, appLabel: String, preview: String, status: String) = synchronized(lock) {
+        pushRawSignalLocked(source, appLabel, preview, status)
+        refreshStateLocked()
     }
 
     fun armBalanceSync(accountId: String, targetPackages: List<String>) = synchronized(lock) {

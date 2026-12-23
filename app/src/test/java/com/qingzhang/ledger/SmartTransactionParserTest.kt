@@ -71,7 +71,21 @@ class SmartTransactionParserTest {
         assertEquals("social", wxOut.categoryId)
         assertEquals("张三", wxOut.merchant)
 
-        // 2. WeChat Transfer IN (after tapping accept: "你已收款 ￥ 200.00 已存入零钱")
+        // 1b. WeChat Transfer OUT ("待张三确认收款 ￥ 100.00 完成") — MUST NOT be blocked by "确认收款"!
+        val wxOutNamed = SmartTransactionParser.parse(
+            rawText = "待张三确认收款 ￥\u00A0100.00 完成",
+            packageName = "com.tencent.mm",
+            appLabel = "微信",
+            accounts = accounts
+        )
+        assertNotNull("Should parse 待张三确认收款", wxOutNamed)
+        assertEquals("wechat", wxOutNamed!!.appId)
+        assertEquals("expense", wxOutNamed.type)
+        assertEquals(100.0, wxOutNamed.amount, 0.01)
+        assertEquals("social", wxOutNamed.categoryId)
+        assertEquals("张三", wxOutNamed.merchant)
+
+        // 2. WeChat Transfer IN (after tapping accept: "你已收款" or "已收钱")
         val wxIn = SmartTransactionParser.parse(
             rawText = "你已收款 ￥ 200.00 已存入零钱，可直接消费 收款时间 2026-12-23 12:41",
             packageName = "com.tencent.mm",
@@ -84,6 +98,29 @@ class SmartTransactionParserTest {
         assertEquals(200.0, wxIn.amount, 0.01)
         assertEquals("redpacket", wxIn.categoryId)
 
+        val wxInYsq = SmartTransactionParser.parse(
+            rawText = "已收钱 ￥ 200.00 已存入零钱，可直接消费 查看零钱",
+            packageName = "com.tencent.mm",
+            appLabel = "微信",
+            accounts = accounts
+        )
+        assertNotNull("Should parse 已收钱", wxInYsq)
+        assertEquals("wechat", wxInYsq!!.appId)
+        assertEquals("income", wxInYsq.type)
+        assertEquals(200.0, wxInYsq.amount, 0.01)
+        assertEquals("redpacket", wxInYsq.categoryId)
+
+        // 2b. WeChat Pay collect notification ("微信支付收款20.00元")
+        val wxCollect = SmartTransactionParser.parse(
+            rawText = "微信支付 微信支付收款20.00元",
+            packageName = "com.tencent.mm",
+            appLabel = "微信",
+            accounts = accounts
+        )
+        assertNotNull("Should parse 微信支付收款", wxCollect)
+        assertEquals("income", wxCollect!!.type)
+        assertEquals(20.0, wxCollect.amount, 0.01)
+
         // 3. WeChat Red Packet IN
         val wxRp = SmartTransactionParser.parse(
             rawText = "张三的红包 恭喜发财 8.88 元 已存入零钱，可直接消费",
@@ -95,20 +132,36 @@ class SmartTransactionParserTest {
         assertEquals("income", wxRp!!.type)
         assertEquals(8.88, wxRp.amount, 0.01)
 
-        // 4. MUST REJECT unaccepted incoming transfer ("待你收款 确认收款")
+        // 4. MUST REJECT unaccepted incoming transfer ("待你收款 点击确认收款" / "待确认收款 立即退还")
         assertNull(
             SmartTransactionParser.parse(
-                rawText = "待你收款 ￥100.00 确认收款 1天内未确认将退还给对方",
+                rawText = "待你收款 ￥100.00 点击确认收款 1天内未确认将退还给对方",
+                packageName = "com.tencent.mm",
+                appLabel = "微信",
+                accounts = accounts
+            )
+        )
+        assertNull(
+            SmartTransactionParser.parse(
+                rawText = "待确认收款 ￥100.00 收款 立即退还",
                 packageName = "com.tencent.mm",
                 appLabel = "微信",
                 accounts = accounts
             )
         )
 
-        // 5. MUST REJECT reopening old sent transfer ("对方已收钱") so it NEVER double-counts or turns into income!
+        // 5. MUST REJECT reopening old sent transfer ("对方已收钱" or "重发转账消息")
         assertNull(
             SmartTransactionParser.parse(
                 rawText = "对方已收钱 ￥100.00 转账时间 2026-12-23 12:00",
+                packageName = "com.tencent.mm",
+                appLabel = "微信",
+                accounts = accounts
+            )
+        )
+        assertNull(
+            SmartTransactionParser.parse(
+                rawText = "待张三收款 ￥100.00 1天内对方未收款，将退还给你 重发转账消息",
                 packageName = "com.tencent.mm",
                 appLabel = "微信",
                 accounts = accounts
@@ -127,7 +180,18 @@ class SmartTransactionParserTest {
     }
 
     @Test
-    fun parsesRealAlipayIncomeReceiptsAndTransfersAccurately() {
+    fun parsesRealAlipayIncomeReceiptsAndTransfersAccuratelyAndBlocksHomeFeed() {
+        // Exact Alipay home-screen 消息盒子 preview from user screenshot MUST BE REJECTED!
+        assertNull(
+            "Alipay home screen 消息盒子 must NOT trigger bookkeeping",
+            SmartTransactionParser.parse(
+                rawText = "红包 深圳社保卡 电子社保卡 货拉拉-搬家 全部 消息盒子 支付宝青春特权 赚豆乐园打卡提醒 5分钟前 支付助手 收款到账 10.00",
+                packageName = "com.eg.android.AlipayGphone",
+                appLabel = "支付宝",
+                accounts = accounts
+            )
+        )
+
         val qrIncome = SmartTransactionParser.parse(
             rawText = "收钱码收款提醒 张三通过扫码向你付款50.00元",
             packageName = "com.eg.android.AlipayGphone",
@@ -162,6 +226,12 @@ class SmartTransactionParserTest {
 
     @Test
     fun extractsBalancesFromRealWeChatAlipayBankScreensAndDetectsMasks() {
+        // WeChat 服务 screen ("收付款 钱包 ¥ 1,586.40 金融理财 优惠券") — MUST work even when 优惠券 icon is on page!
+        assertEquals(1586.40, SmartTransactionParser.extractBalanceSnapshot("服务 收付款 钱包 ¥\u00A01,586.40 金融理财 理财通 优惠券 美团外卖")!!, 0.01)
+        // WeChat 我的零钱 screen with intermediate button labels
+        assertEquals(1586.40, SmartTransactionParser.extractBalanceSnapshot("我的零钱 零钱明细 充值 提现 ¥ 1,586.40")!!, 0.01)
+        // WeChat reverse XML order (amount before label)
+        assertEquals(628.90, SmartTransactionParser.extractBalanceSnapshot("¥628.90 我的零钱 充值 提现")!!, 0.01)
         // WeChat wallet with split "¥" and intermediate text "零钱明细"
         assertEquals(2684.50, SmartTransactionParser.extractBalanceSnapshot("我的零钱 零钱明细 ¥ 2,684.50 充值 提现")!!, 0.01)
         // Alipay 余额(元) with parentheses and button text
