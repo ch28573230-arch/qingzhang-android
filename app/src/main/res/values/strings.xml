@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">清账</string>
+    <string name="notification_service_label">清账 · 自动记账通知监听</string>
+    <string name="accessibility_service_label">清账 · 支付页面智能识别</string>
+    <string name="accessibility_service_description">仅在本机离线识别美团、京东、拼多多、淘宝、淘宝闪购、抖音、抖音商城、闲鱼、盒马、山姆会员店、微信、支付宝、银行及其他支付/购物应用的支付成功与退款收款页面，自动记录花销与收入，绝不上传隐私数据。</string>
+</resources>

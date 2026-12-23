@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Wallet card silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,36 C28,31.58 31.58,28 36,28 L72,28 C76.42,28 80,31.58 80,36 L80,72 C80,76.42 76.42,80 72,80 L36,80 C31.58,80 28,76.42 28,72 Z" />
+    <!-- Top stripe -->
+    <path
+        android:fillColor="#DBEAFE"
+        android:pathData="M28,39 L80,39 L80,47 L28,47 Z" />
+    <!-- Crisp Yen + Lightning badge inside -->
+    <path
+        android:fillColor="#1D4ED8"
+        android:pathData="M43,53 L48.5,53 L54,60.5 L59.5,53 L65,53 L57,63.2 L63,63.2 L63,66.4 L56,66.4 L56,69 L63,69 L63,72 L56,72 L56,76 L52,76 L52,72 L45,72 L45,69 L52,69 L52,66.4 L45,66.4 L45,63.2 L51,63.2 Z" />
+</vector>
